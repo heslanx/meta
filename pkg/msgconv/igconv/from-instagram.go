@@ -206,7 +206,7 @@ func (mc *MessageConverter) ToMatrix(
 			partMeta.IGItemType = msg.IGItemType
 		}
 	}
-	appendButtonPoll(cm)
+	insertButtonPoll(cm)
 	return cm
 }
 
