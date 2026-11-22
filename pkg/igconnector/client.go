@@ -55,7 +55,9 @@ type IGClient struct {
 	recentNativePolls      *exsync.RingBuffer[int64, networkid.MessageID]
 	missingThreads         *exsync.Set[string]
 	nativeUsersWithoutFBID *exsync.Map[int64, *directtypes.User]
-
+	// pendingPostbackOTIDs holds offline threading IDs of postback taps sent from Matrix,
+	// so the echo can be matched to the Matrix event by transaction ID.
+	pendingPostbackOTIDs  *exsync.Set[string]
 	stopConnectAttempt    atomic.Pointer[context.CancelFunc]
 	vettedDeviceNonceLock sync.Mutex
 	stopChatBackfill      atomic.Pointer[context.CancelFunc]
@@ -97,6 +99,7 @@ func (ic *IGConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		recentNativeItems:     exsync.NewRingBuffer[string, string](128),
 		recentNativePolls:     exsync.NewRingBuffer[int64, networkid.MessageID](128),
 		missingThreads:        exsync.NewSet[string](),
+		pendingPostbackOTIDs:  exsync.NewSet[string](),
 		webPushCandidates:     exsync.NewSet[networkid.PortalID](),
 		stickerPacks:          exsync.NewMap[string, cachedStickerPack](),
 
