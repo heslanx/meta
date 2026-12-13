@@ -183,6 +183,9 @@ func (ic *IGClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matri
 	if cli == nil {
 		return nil, wrapInstagramError(instameow.ErrClientIsNil)
 	}
+	if resp, handled, err := ic.handleMatrixPostbackTap(ctx, msg); handled {
+		return resp, err
+	}
 	_, err := ic.ensureIGID(ctx, msg.Portal)
 	if errors.Is(err, instameow.ErrThreadNotFound) && msg.Content.MsgType == event.MsgText && msg.Portal.RoomType == database.RoomTypeDM {
 		// Allow sending text DMs even if the thread isn't known
@@ -406,6 +409,9 @@ func (ic *IGClient) HandleMatrixReaction(ctx context.Context, msg *bridgev2.Matr
 	if err != nil {
 		return nil, err
 	}
+	if button := keycapButton(msg.TargetMessage, msg.Content.RelatesTo.Key); button != nil {
+		return ic.handleKeycapReaction(ctx, msg, meta, button)
+	}
 	if ic.Client.HasNativeSession() {
 		target, err := ic.ensureNativeItem(ctx, msg.Portal, msg.TargetMessage)
 		if err != nil {
@@ -447,6 +453,10 @@ func (ic *IGClient) HandleMatrixReaction(ctx context.Context, msg *bridgev2.Matr
 func (ic *IGClient) HandleMatrixReactionRemove(ctx context.Context, msg *bridgev2.MatrixReactionRemove) error {
 	if ic.LoginMeta.Cookies == nil {
 		return bridgev2.ErrNotLoggedIn
+	}
+	if ic.isKeycapButtonReaction(ctx, msg.Portal, msg.TargetReaction) {
+		// The keycap only activated a button and was never sent to Instagram as a reaction.
+		return nil
 	}
 	if ic.Client.HasNativeSession() {
 		meta, err := ic.ensureIGID(ctx, msg.Portal)
@@ -523,6 +533,10 @@ func (ic *IGClient) HandleMatrixEdit(ctx context.Context, edit *bridgev2.MatrixE
 }
 
 func (ic *IGClient) HandleMatrixMessageRemove(ctx context.Context, msg *bridgev2.MatrixMessageRemove) error {
+	if isMatrixOnlyButtonPart(msg.TargetMessage) {
+		// Button polls and votes only exist in Matrix, but share the ID of the card.
+		return nil
+	}
 	if ic.LoginMeta.Cookies == nil {
 		return bridgev2.ErrNotLoggedIn
 	}

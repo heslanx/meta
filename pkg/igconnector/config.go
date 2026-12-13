@@ -30,6 +30,10 @@ import (
 var ExampleConfig string
 
 type Config struct {
+	TapListen        string `yaml:"tap_listen"`
+	TapPublicAddress string `yaml:"tap_public_address"`
+	TapHMACSecret    string `yaml:"tap_hmac_secret"`
+
 	ProxyMedia bool `yaml:"proxy_media"`
 	ProxyOther bool `yaml:"proxy_other"`
 
@@ -77,6 +81,9 @@ func (c *Config) PostProcess() (err error) {
 }
 
 func upgradeConfig(helper up.Helper) {
+	helper.Copy(up.Str, "tap_listen")
+	helper.Copy(up.Str, "tap_public_address")
+	helper.Copy(up.Str|up.Null, "tap_hmac_secret")
 	helper.Copy(up.Str, "displayname_template")
 	helper.Copy(up.Bool, "proxy_media")
 	helper.Copy(up.Bool, "proxy_other")
