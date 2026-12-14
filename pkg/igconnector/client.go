@@ -54,6 +54,7 @@ type IGClient struct {
 	recentNativeItems      *exsync.RingBuffer[string, string]
 	recentNativePolls      *exsync.RingBuffer[int64, networkid.MessageID]
 	missingThreads         *exsync.Set[string]
+	tapOTIDs               *exsync.Set[string]
 	nativeUsersWithoutFBID *exsync.Map[int64, *directtypes.User]
 
 	stopConnectAttempt    atomic.Pointer[context.CancelFunc]
@@ -97,6 +98,7 @@ func (ic *IGConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		recentNativeItems:     exsync.NewRingBuffer[string, string](128),
 		recentNativePolls:     exsync.NewRingBuffer[int64, networkid.MessageID](128),
 		missingThreads:        exsync.NewSet[string](),
+		tapOTIDs:              exsync.NewSet[string](),
 		webPushCandidates:     exsync.NewSet[networkid.PortalID](),
 		stickerPacks:          exsync.NewMap[string, cachedStickerPack](),
 

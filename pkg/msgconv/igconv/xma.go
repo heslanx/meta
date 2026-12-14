@@ -128,7 +128,7 @@ func xmaCTAButtonsHTML(ctas []*slidetypes.CTAButton) string {
 		out += fmt.Sprintf("<p>%s</p>", strings.Join(links, " - "))
 	}
 	if len(buttons) > 0 {
-		out += fmt.Sprintf("<p>%s<br>Use the Instagram app to click buttons</p>", strings.Join(buttons, " - "))
+		out += fmt.Sprintf("<p>%s<br>Reply to this message with a button's name or number to click it</p>", strings.Join(buttons, " - "))
 	}
 	return out
 }
