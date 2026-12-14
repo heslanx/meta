@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -103,11 +102,7 @@ func TestPlanRefreshEditRESTCaptionWithoutDecrypting(t *testing.T) {
 
 func TestRefreshAllStoredMessagesWithoutDecrypting(t *testing.T) {
 	ctx := context.Background()
-	db, err := dbutil.NewWithDialect(filepath.Join(t.TempDir(), "bridge.db"), "sqlite3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := newTestDB(t)
 	matrix := &refreshMatrixStub{}
 	connector := &IGConnector{}
 	bridge := bridgev2.NewBridge("test", db, zerolog.Nop(), nil, matrix, connector, commands.NewProcessor)

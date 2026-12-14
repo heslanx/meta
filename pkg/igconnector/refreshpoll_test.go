@@ -20,14 +20,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
-	"go.mau.fi/util/dbutil"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/commands"
 	"maunium.net/go/mautrix/bridgev2/database"
@@ -47,26 +45,22 @@ type attachFixture struct {
 func newAttachFixture(t *testing.T) *attachFixture {
 	t.Helper()
 	ctx := context.Background()
-	db, err := dbutil.NewWithDialect(filepath.Join(t.TempDir(), "bridge.db"), "sqlite3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := newTestDB(t)
 	f := &attachFixture{matrix: &pollMatrixStub{}, connector: &IGConnector{}}
 	bridge := bridgev2.NewBridge("test", db, zerolog.Nop(), nil, f.matrix, f.connector, commands.NewProcessor)
 	bridge.BackgroundCtx = ctx
 	f.connector.Bridge = bridge
-	if err = bridge.DB.Upgrade(ctx); err != nil {
+	if err := bridge.DB.Upgrade(ctx); err != nil {
 		t.Fatal(err)
 	}
 	f.portal = &bridgev2.Portal{Bridge: bridge, Portal: &database.Portal{
 		PortalKey: networkid.PortalKey{ID: "thread"}, MXID: "!room:example.com",
 		Metadata: &metaid.PortalMetadata{IGID: "send-thread", IGThreadID: "history-thread"},
 	}}
-	if err = bridge.DB.Portal.Insert(ctx, f.portal.Portal); err != nil {
+	if err := bridge.DB.Portal.Insert(ctx, f.portal.Portal); err != nil {
 		t.Fatal(err)
 	}
-	if err = bridge.DB.Ghost.Insert(ctx, &database.Ghost{ID: "card-ghost"}); err != nil {
+	if err := bridge.DB.Ghost.Insert(ctx, &database.Ghost{ID: "card-ghost"}); err != nil {
 		t.Fatal(err)
 	}
 	f.card = &database.Message{
@@ -77,7 +71,7 @@ func newAttachFixture(t *testing.T) *attachFixture {
 			QuickReplies:    []*metaid.PostbackButton{{Title: "Maybe", Payload: "payload-b", CTAType: metaid.CTATypeQuickReply}},
 		},
 	}
-	if err = bridge.DB.Message.Insert(ctx, f.card); err != nil {
+	if err := bridge.DB.Message.Insert(ctx, f.card); err != nil {
 		t.Fatal(err)
 	}
 	return f

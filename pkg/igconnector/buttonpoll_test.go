@@ -124,13 +124,19 @@ func (f *buttonPollFixture) sends() int {
 	return len(f.sent)
 }
 
-func newButtonPollFixture(t *testing.T) *buttonPollFixture {
+func newTestDB(t *testing.T) *dbutil.Database {
 	t.Helper()
 	db, err := dbutil.NewWithDialect(filepath.Join(t.TempDir(), "bridge.db"), "sqlite3")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func newButtonPollFixture(t *testing.T) *buttonPollFixture {
+	t.Helper()
+	db := newTestDB(t)
 	f := &buttonPollFixture{matrix: &pollMatrixStub{}, connector: &IGConnector{}}
 	bridge := bridgev2.NewBridge("test", db, zerolog.Nop(), nil, f.matrix, f.connector, commands.NewProcessor)
 	f.connector.Bridge = bridge

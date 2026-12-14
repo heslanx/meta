@@ -3,12 +3,10 @@ package igconnector
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
-	"go.mau.fi/util/dbutil"
 	"go.mau.fi/util/exsync"
 	"gopkg.in/yaml.v3"
 	"maunium.net/go/mautrix/bridgev2"
@@ -30,20 +28,16 @@ type textTapFixture struct {
 func newTextTapFixture(t *testing.T, textReplyTaps bool) *textTapFixture {
 	t.Helper()
 	ctx := context.Background()
-	db, err := dbutil.NewWithDialect(filepath.Join(t.TempDir(), "bridge.db"), "sqlite3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := newTestDB(t)
 	connector := &IGConnector{Config: Config{TextReplyTaps: textReplyTaps}}
 	bridge := bridgev2.NewBridge("test", db, zerolog.Nop(), nil, &pollMatrixStub{}, connector, commands.NewProcessor)
 	bridge.BackgroundCtx = ctx
 	connector.Bridge = bridge
-	if err = bridge.DB.Upgrade(ctx); err != nil {
+	if err := bridge.DB.Upgrade(ctx); err != nil {
 		t.Fatal(err)
 	}
 	key := networkid.PortalKey{ID: "thread"}
-	if err = bridge.DB.Portal.Insert(ctx, &database.Portal{
+	if err := bridge.DB.Portal.Insert(ctx, &database.Portal{
 		PortalKey: key, MXID: "!room:example.com",
 		Metadata: &metaid.PortalMetadata{IGID: "send-thread", IGThreadID: "history-thread"},
 	}); err != nil {
