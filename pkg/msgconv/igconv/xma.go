@@ -154,9 +154,7 @@ func CardHTMLFromThreadItem(item *slidetypes.ThreadItem, opts CTAOptions) string
 	if xma == nil {
 		xma = &slidetypes.XMAContent{}
 	}
-	xma.TitleText = cmp.Or(xma.TitleText, item.TitleText)
-	xma.SubtitleText = cmp.Or(xma.SubtitleText, item.SubtitleText)
-	xma.CaptionBodyText = cmp.Or(xma.CaptionBodyText, item.CaptionBodyText, item.Text)
+	xma.CaptionBodyText = cmp.Or(xma.CaptionBodyText, item.Text)
 	if ctas := item.AllCTAButtons(); len(ctas) > 0 {
 		xma.CTAButtons = ctas
 	}

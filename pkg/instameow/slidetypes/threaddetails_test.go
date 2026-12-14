@@ -63,6 +63,19 @@ func TestThreadDetailsUnrecognizedAndDebugSummary(t *testing.T) {
 	}
 }
 
+func TestThreadItemCaptionDiagnosticFallback(t *testing.T) {
+	response := ThreadDetailsResponse{Thread: &ThreadDetails{Items: []*ThreadItem{{
+		ItemType: "generic_xma", TitleText: "Title", CaptionBodyText: "Body",
+	}}}}
+	got := response.DebugSummary().GenericXMAInfo[0].ItemTextShape
+	want := map[string]string{
+		"text": "string(len=0)", "title_text": "string(len=5)", "caption_body_text": "string(len=4)",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestGenericXMAShapeArray(t *testing.T) {
 	shape, keys := genericXMAShape(json.RawMessage(`[{"z":1,"a":2},{"q":1}]`))
 	if shape != "array(len=2)" || !reflect.DeepEqual(keys, []string{"a", "z"}) {
