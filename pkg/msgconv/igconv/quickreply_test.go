@@ -83,7 +83,7 @@ func TestQuickReplyHTML(t *testing.T) {
 		Postbacks:    []*metaid.PostbackButton{pb("Following", "payload-a")},
 		QuickReplies: []*metaid.PostbackButton{{Title: "Maybe later", Payload: "payload-qr-1", CTAType: "quick_reply"}},
 	}
-	out := xmaCTAButtonsHTML(nil, buttons.Postbacks, buttons.QuickReplies, CTAOptions{})
+	out := BuildCTAButtonsHTML(nil, buttons.Postbacks, buttons.QuickReplies, CTAOptions{})
 	for _, want := range []string{
 		`<div data-ig-cta="">`,
 		`[` + " " + `Following` + " " + `]`,
@@ -100,12 +100,12 @@ func TestQuickReplyHTML(t *testing.T) {
 	for i := range many {
 		many[i] = &metaid.PostbackButton{Title: "Q", CTAType: "quick_reply"}
 	}
-	out = xmaCTAButtonsHTML(nil, nil, many, CTAOptions{})
+	out = BuildCTAButtonsHTML(nil, nil, many, CTAOptions{})
 	if strings.Count(out, `[`+" "+`Q`+" "+`]`) != 11 || strings.Count(out, "<br>") != 10 || strings.Contains(out, "<li>") {
 		t.Errorf("expected 11 pseudo-buttons, got %s", out)
 	}
 	links := parseCTAs(t, `[{"cta_type":"xma_web_url","action_url":"https://example.com/a","title":"Website"}]`)
-	out = xmaCTAButtonsHTML(links, buttons.Postbacks, buttons.QuickReplies, CTAOptions{})
+	out = BuildCTAButtonsHTML(links, buttons.Postbacks, buttons.QuickReplies, CTAOptions{})
 	if !strings.Contains(out, `<a href="https://example.com/a">[`+" "+`Website`+" "+`]</a>`) || !strings.Contains(out, `<br>[`+" "+`Following`) || strings.Contains(out, "<ul>") || strings.Contains(out, "<ol>") {
 		t.Errorf("links and taps must be pseudo-buttons, got %s", out)
 	}

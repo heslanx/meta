@@ -74,7 +74,7 @@ func TestTapLinksOnCardsAndArrival(t *testing.T) {
 	}
 	t.Run("thread rebuild", func(t *testing.T) { assertLinks(t, CardHTMLFromThreadItem(item, opts)) })
 	t.Run("CTA helper", func(t *testing.T) {
-		assertLinks(t, xmaCTAButtonsHTML(xma.CTAButtons, buttons.Postbacks, buttons.QuickReplies, opts))
+		assertLinks(t, BuildCTAButtonsHTML(xma.CTAButtons, buttons.Postbacks, buttons.QuickReplies, opts))
 	})
 	t.Run("incoming XMA", func(t *testing.T) {
 		mc := &MessageConverter{TapSigner: opts.Signer}

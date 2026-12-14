@@ -62,7 +62,7 @@ func TestButtonPollAfterCard(t *testing.T) {
 		t.Fatalf("expected card and poll, got %d parts", len(cm.Parts))
 	}
 	card, poll := cm.Parts[0], cm.Parts[1]
-	wantCard := "Quer o guia?" + xmaCTAButtonsHTML(nil, nil, []*metaid.PostbackButton{
+	wantCard := "Quer o guia?" + BuildCTAButtonsHTML(nil, nil, []*metaid.PostbackButton{
 		{Title: "Sim", Payload: "payload-Sim", CTAType: metaid.CTATypeQuickReply},
 		{Title: "Não", Payload: "payload-Não", CTAType: metaid.CTATypeQuickReply},
 	}, CTAOptions{})

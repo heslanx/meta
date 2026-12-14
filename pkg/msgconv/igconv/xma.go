@@ -107,7 +107,7 @@ func CaptionHTML(xma *slidetypes.XMAContent, buttons Buttons, opts CTAOptions) s
 	if captionHTML == "" {
 		return ""
 	}
-	return captionHTML + xmaCTAButtonsHTML(xma.CTAButtons, buttons.Postbacks, buttons.QuickReplies, opts)
+	return captionHTML + BuildCTAButtonsHTML(xma.CTAButtons, buttons.Postbacks, buttons.QuickReplies, opts)
 }
 
 // XMAFromThreadItem decodes the generic_xma of a REST thread item, which is either an object or
@@ -163,7 +163,7 @@ func CardHTMLFromThreadItem(item *slidetypes.ThreadItem, opts CTAOptions) string
 		return cardHTML
 	}
 	// CTA-only card: no caption text, but the buttons still need refreshing.
-	return xmaCTAButtonsHTML(xma.CTAButtons, buttons.Postbacks, buttons.QuickReplies, opts)
+	return BuildCTAButtonsHTML(xma.CTAButtons, buttons.Postbacks, buttons.QuickReplies, opts)
 }
 
 func unwrapLinkShim(u *url.URL) *url.URL {
@@ -253,10 +253,10 @@ func buttonLineHTML(idx int, button *metaid.PostbackButton, opts CTAOptions) str
 	return pseudoButtonHTML(opts.ButtonURL(idx, button), button.Title)
 }
 
-// xmaCTAButtonsHTML renders each CTA as a bracketed pseudo-button, one per line,
+// BuildCTAButtonsHTML renders each CTA as a bracketed pseudo-button, one per line,
 // joined by <br>, with no lists and no footer. The block is wrapped in a marked
 // div so it can be replaced later (see ReplaceOrAppendCTAButtonsHTML).
-func xmaCTAButtonsHTML(ctas []*slidetypes.CTAButton, postbacks, quickReplies []*metaid.PostbackButton, opts CTAOptions) string {
+func BuildCTAButtonsHTML(ctas []*slidetypes.CTAButton, postbacks, quickReplies []*metaid.PostbackButton, opts CTAOptions) string {
 	tap := metaid.TapButtons(postbacks, quickReplies)
 	var lines, unrecovered []string
 	for _, cta := range ctas {
@@ -289,11 +289,6 @@ func xmaCTAButtonsHTML(ctas []*slidetypes.CTAButton, postbacks, quickReplies []*
 		return ""
 	}
 	return ctaBlockOpen + out.String() + ctaBlockClose
-}
-
-// BuildCTAButtonsHTML is the exported form of xmaCTAButtonsHTML, used when refreshing old cards.
-func BuildCTAButtonsHTML(ctas []*slidetypes.CTAButton, postbacks, quickReplies []*metaid.PostbackButton, opts CTAOptions) string {
-	return xmaCTAButtonsHTML(ctas, postbacks, quickReplies, opts)
 }
 
 // HasKnownCTAFooter reports whether a formatted body already contains a CTA footer that
@@ -341,7 +336,7 @@ func (mc *MessageConverter) wrapXMAWithButtons(ctx context.Context, xma *slidety
 	captionPart := mc.wrapXMACaption(ctx, xma, buttons)
 	opts := mc.ctaOptions(ctx)
 	if captionPart == nil {
-		if buttonsHTML := xmaCTAButtonsHTML(xma.CTAButtons, buttons.Postbacks, buttons.QuickReplies, opts); buttonsHTML != "" {
+		if buttonsHTML := BuildCTAButtonsHTML(xma.CTAButtons, buttons.Postbacks, buttons.QuickReplies, opts); buttonsHTML != "" {
 			captionPart = ptr.Ptr(format.HTMLToContent(buttonsHTML))
 		}
 	}

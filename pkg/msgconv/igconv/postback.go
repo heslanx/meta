@@ -364,7 +364,7 @@ func appendButtonsToText(part *bridgev2.ConvertedMessagePart, buttons Buttons, o
 	if part == nil || part.Content == nil || buttons.Empty() {
 		return
 	}
-	buttonsHTML := xmaCTAButtonsHTML(nil, buttons.Postbacks, buttons.QuickReplies, opts)
+	buttonsHTML := BuildCTAButtonsHTML(nil, buttons.Postbacks, buttons.QuickReplies, opts)
 	if buttonsHTML == "" {
 		return
 	}
