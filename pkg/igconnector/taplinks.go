@@ -265,11 +265,6 @@ func (h *tapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		w.Header().Set("Allow", "GET, POST")
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	target, err := h.signer.Verify(token)
 	if err != nil {
 		http.Error(w, "Invalid tap link", http.StatusBadRequest)
