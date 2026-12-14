@@ -31,10 +31,11 @@ import (
 )
 
 type IGConnector struct {
-	Bridge    *bridgev2.Bridge
-	Config    Config
-	MsgConv   *igconv.MessageConverter
-	DB        *metadb.MetaDB
+	Bridge  *bridgev2.Bridge
+	Config  Config
+	MsgConv *igconv.MessageConverter
+	DB      *metadb.MetaDB
+
 	tapServer *http.Server
 	// tapOnce makes a button send at most once whether it came from a signed link or a poll vote.
 	tapOnce tapOnce
