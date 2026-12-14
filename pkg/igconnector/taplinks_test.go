@@ -90,6 +90,18 @@ func TestTapAddressesAndUnknownConfig(t *testing.T) {
 	}
 }
 
+func tapRequest(handler http.Handler, method, token string, header http.Header) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(method, "http://example.com/_ig/tap/"+token, nil)
+	for k, vs := range header {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	handler.ServeHTTP(w, req)
+	return w
+}
+
 func TestTapHTTPHandler(t *testing.T) {
 	signer := igconv.NewTapSigner([]byte("test-only-http-key"))
 	for _, kind := range []igconv.TapKind{igconv.TapPostback, igconv.TapQuickReply} {
@@ -115,49 +127,38 @@ func TestTapHTTPHandler(t *testing.T) {
 					return nil
 				}}, nil
 			}}
-			request := func(method, token string, header http.Header) *httptest.ResponseRecorder {
-				w := httptest.NewRecorder()
-				req := httptest.NewRequest(method, "http://example.com/_ig/tap/"+token, nil)
-				for k, vs := range header {
-					for _, v := range vs {
-						req.Header.Add(k, v)
-					}
-				}
-				handler.ServeHTTP(w, req)
-				return w
-			}
 			token := signer.Sign(target)
 			for _, invalid := range []string{"bad", token[:len(token)-3]} {
-				if w := request(http.MethodGet, invalid, nil); w.Code != 400 || calls.Load() != 0 || resolves.Load() != 0 {
+				if w := tapRequest(handler, http.MethodGet, invalid, nil); w.Code != 400 || calls.Load() != 0 || resolves.Load() != 0 {
 					t.Fatal("invalid link reached resolver or send")
 				}
 			}
-			if w := request(http.MethodHead, token, nil); w.Code != 204 || calls.Load() != 0 || resolves.Load() != 0 {
+			if w := tapRequest(handler, http.MethodHead, token, nil); w.Code != 204 || calls.Load() != 0 || resolves.Load() != 0 {
 				t.Fatal("HEAD must not send")
 			}
-			w := request(http.MethodGet, token, nil)
+			w := tapRequest(handler, http.MethodGet, token, nil)
 			if w.Code != 200 || calls.Load() != 1 || !strings.Contains(w.Body.String(), "Enviado ✓") || strings.Contains(w.Body.String(), "Confirm") || strings.Contains(w.Body.String(), token) || strings.Contains(w.Body.String(), "Choose") {
 				t.Fatalf("GET must send once and return a minimal page: code=%d calls=%d body=%s", w.Code, calls.Load(), w.Body.String())
 			}
 			if !strings.Contains(logs.String(), "Instagram button tap sent") || strings.Contains(logs.String(), token) {
 				t.Fatal("send must be logged without the token")
 			}
-			if w := request(http.MethodGet, token, nil); w.Code != 200 || calls.Load() != 1 || !strings.Contains(w.Body.String(), "Enviado ✓") {
+			if w := tapRequest(handler, http.MethodGet, token, nil); w.Code != 200 || calls.Load() != 1 || !strings.Contains(w.Body.String(), "Enviado ✓") {
 				t.Fatal("second GET must not send again")
 			}
 			if !strings.Contains(logs.String(), "already sent") {
 				t.Fatal("duplicate tap must be logged")
 			}
-			if w := request(http.MethodPost, token, nil); w.Code != 200 || calls.Load() != 1 {
+			if w := tapRequest(handler, http.MethodPost, token, nil); w.Code != 200 || calls.Load() != 1 {
 				t.Fatal("POST after GET must not send again")
 			}
-			if w := request(http.MethodPut, token, nil); w.Code != 405 || w.Header().Get("Allow") != "GET, POST" || calls.Load() != 1 {
+			if w := tapRequest(handler, http.MethodPut, token, nil); w.Code != 405 || w.Header().Get("Allow") != "GET, POST" || calls.Load() != 1 {
 				t.Fatal("other methods must be rejected")
 			}
 			if w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" {
 				t.Fatal("missing privacy headers")
 			}
-			if w := request(http.MethodPost, "bad", nil); w.Code != 400 || calls.Load() != 1 {
+			if w := tapRequest(handler, http.MethodPost, "bad", nil); w.Code != 400 || calls.Load() != 1 {
 				t.Fatal("invalid POST sent")
 			}
 		})
@@ -182,17 +183,6 @@ func TestTapHTTPPreviewBlocked(t *testing.T) {
 			}}, nil
 		}
 	}
-	request := func(method string, header http.Header) *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(method, "http://example.com/_ig/tap/"+token, nil)
-		for k, vs := range header {
-			for _, v := range vs {
-				req.Header.Add(k, v)
-			}
-		}
-		handler.ServeHTTP(w, req)
-		return w
-	}
 	cases := []http.Header{
 		{"User-Agent": {"Slackbot 1.0"}},
 		{"User-Agent": {"facebookexternalhit/1.1"}},
@@ -207,11 +197,11 @@ func TestTapHTTPPreviewBlocked(t *testing.T) {
 		{"Sec-Purpose": {"prefetch"}},
 	}
 	for _, header := range cases {
-		if w := request(http.MethodGet, header); w.Code != 204 || calls.Load() != 0 {
+		if w := tapRequest(handler, http.MethodGet, token, header); w.Code != 204 || calls.Load() != 0 {
 			t.Fatalf("preview was not blocked: header=%v code=%d calls=%d", header, w.Code, calls.Load())
 		}
 	}
-	if w := request(http.MethodHead, nil); w.Code != 204 || calls.Load() != 0 {
+	if w := tapRequest(handler, http.MethodHead, token, nil); w.Code != 204 || calls.Load() != 0 {
 		t.Fatal("HEAD preview was not blocked")
 	}
 	if !strings.Contains(logs.String(), "Ignored Instagram button tap preview") {
@@ -221,7 +211,7 @@ func TestTapHTTPPreviewBlocked(t *testing.T) {
 		t.Fatal("logs leaked the tap token")
 	}
 	sendVia()
-	if w := request(http.MethodGet, http.Header{"User-Agent": {"Mozilla/5.0"}}); w.Code != 200 || calls.Load() != 1 || !strings.Contains(w.Body.String(), "Enviado ✓") {
+	if w := tapRequest(handler, http.MethodGet, token, http.Header{"User-Agent": {"Mozilla/5.0"}}); w.Code != 200 || calls.Load() != 1 || !strings.Contains(w.Body.String(), "Enviado ✓") {
 		t.Fatal("a normal browser GET must still send")
 	}
 }
@@ -243,9 +233,7 @@ func TestTapHTTPIdempotencyAndRetry(t *testing.T) {
 		}}, nil
 	}}
 	get := func() *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://example.com/_ig/tap/"+token, nil))
-		return w
+		return tapRequest(handler, http.MethodGet, token, nil)
 	}
 	resolveErr = errTapNotFound
 	if w := get(); w.Code != 404 || calls.Load() != 0 {
@@ -288,9 +276,7 @@ func TestTapHTTPIdempotencyAndRetry(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://example.com/_ig/tap/"+token, nil))
-			codes[i] = w.Code
+			codes[i] = tapRequest(handler, http.MethodGet, token, nil).Code
 		}(i)
 	}
 	<-started
