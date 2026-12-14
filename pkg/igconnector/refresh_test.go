@@ -99,6 +99,38 @@ func TestPlanRefreshEditFlatCaptionWithoutDecrypting(t *testing.T) {
 	}
 }
 
+func TestPlanRefreshEditRESTCaptionWithoutDecrypting(t *testing.T) {
+	raw, err := os.ReadFile("../instameow/slidetypes/testdata/refresh_rest_cards.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response slidetypes.ThreadDetailsResponse
+	if err = json.Unmarshal(raw, &response); err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct{ titleHTML, button string }{
+		{"<strong>Hey boss, want to get my fashion OS?</strong>", "GET 💚"},
+		{"<strong>The link is especially for my followers.\n\nRight after you follow me, I&#39;ll send you the link !</strong>", "Following"},
+	} {
+		t.Run(tc.button, func(t *testing.T) {
+			item := response.Thread.Items[i]
+			buttons := igconv.ButtonsFromItem(item)
+			cta := igconv.BuildCTAButtonsHTML(item.AllCTAButtons(), buttons.Postbacks, buttons.QuickReplies, igconv.CTAOptions{})
+			card := igconv.CardHTMLFromThreadItem(item, igconv.CTAOptions{})
+			got, send := planRefreshEdit(card, cta, nil, errors.New("can't decrypt the event"))
+			if !send || got == nil || got.MsgType != event.MsgText || got.Format != event.FormatHTML {
+				t.Fatalf("send=%v content=%+v", send, got)
+			}
+			normalized := strings.ReplaceAll(got.FormattedBody, " ", "&nbsp;")
+			for _, want := range []string{tc.titleHTML, "[&nbsp;" + tc.button + "&nbsp;]"} {
+				if !strings.Contains(normalized, want) {
+					t.Errorf("rebuilt edit missing %q in %s", want, normalized)
+				}
+			}
+		})
+	}
+}
+
 func TestRefreshAllStoredMessagesWithoutDecrypting(t *testing.T) {
 	ctx := context.Background()
 	db, err := dbutil.NewWithDialect(filepath.Join(t.TempDir(), "bridge.db"), "sqlite3")

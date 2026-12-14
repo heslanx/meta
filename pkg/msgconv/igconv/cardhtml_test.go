@@ -70,6 +70,59 @@ func TestCardHTMLFromThreadItemFlatCaption(t *testing.T) {
 	}
 }
 
+func TestCardHTMLFromThreadItemRESTCaption(t *testing.T) {
+	raw, err := os.ReadFile("../../instameow/slidetypes/testdata/refresh_rest_cards.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response slidetypes.ThreadDetailsResponse
+	if err = json.Unmarshal(raw, &response); err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct{ titleHTML, button string }{
+		{"<strong>Hey boss, want to get my fashion OS?</strong>", "GET 💚"},
+		{"<strong>The link is especially for my followers.\n\nRight after you follow me, I&#39;ll send you the link !</strong>", "Following"},
+	} {
+		t.Run(tc.button, func(t *testing.T) {
+			out := CardHTMLFromThreadItem(response.Thread.Items[i], CTAOptions{})
+			normalized := strings.ReplaceAll(out, " ", "&nbsp;")
+			for _, want := range []string{tc.titleHTML, "[&nbsp;" + tc.button + "&nbsp;]"} {
+				if !strings.Contains(normalized, want) {
+					t.Errorf("missing %q in %s", want, normalized)
+				}
+			}
+		})
+	}
+}
+
+func TestCardHTMLFromThreadItemRESTMetadata(t *testing.T) {
+	for _, key := range []string{
+		"__typename", "xmaHeaderTitle", "xmaTitle", "xmaPreviewImage",
+		"header_title_text", "header_subtitle_text", "header_icon",
+		"target_id", "verified_type", "preview_layout_type", "preview_image",
+		"preview_extra_urls_info", "subtitle_decoration_type", "overlay_title",
+		"overlay_description", "overlay_icon_glyph", "favicon", "collapsible_id",
+	} {
+		t.Run(key, func(t *testing.T) {
+			for _, value := range []struct{ name, raw string }{
+				{"string", `"value"`}, {"number", `1`}, {"bool", `true`},
+				{"object", `{"value":1}`}, {"array", `[1]`}, {"null", `null`},
+			} {
+				t.Run(value.name, func(t *testing.T) {
+					object := strings.TrimSuffix(cardObject, "}") + `,"` + key + `":` + value.raw + `}`
+					for _, raw := range []string{object, "[" + object + "]"} {
+						out := CardHTMLFromThreadItem(itemWithXMA(t, raw), CTAOptions{})
+						want := `<strong>Hello card</strong><div data-ig-cta="">[ Go ]</div>`
+						if out != want {
+							t.Errorf("got %q, want %q for %s", out, want, raw)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
 const cardObject = `{"title_text":"Hello card","cta_buttons":[{"cta_type":"postback","title":"Go","postback_payload":"pb-1"}]}`
 
 func TestCardHTMLFromThreadItem(t *testing.T) {
@@ -102,6 +155,13 @@ func TestCardHTMLFromThreadItem(t *testing.T) {
 		want := `<a href="https://example.com/a">[` + " " + `A` + " " + `]</a><br><a href="https://example.com/b">[` + " " + `B` + " " + `]</a>`
 		if !strings.Contains(out, want) || strings.Contains(out, " - ") || strings.Contains(out, "<ul>") {
 			t.Errorf("unexpected %s", out)
+		}
+	})
+	t.Run("all caption fields with REST metadata", func(t *testing.T) {
+		item := itemWithXMA(t, `{"title_text":"A & B","subtitle_text":"<subtitle>","caption_body_text":"First\nSecond","eyebrow_text":"<eyebrow>","target_url":"https://example.com/card","preview_layout_type":1,"verified_type":0,"header_title_text":{"text":"Not a caption"},"cta_buttons":[{"cta_type":"postback","title":"Go","platform_token":{"postback":"fixture-go"}}]}`)
+		want := `<blockquote>&lt;eyebrow&gt;</blockquote><strong>A &amp; B</strong><br>&lt;subtitle&gt;<p>First<br/>Second</p><p><a href="https://example.com/card">https://example.com/card</a></p><div data-ig-cta="">[ Go ]</div>`
+		if out := CardHTMLFromThreadItem(item, CTAOptions{}); out != want {
+			t.Errorf("got %q, want %q", out, want)
 		}
 	})
 	t.Run("CTA-only postback", func(t *testing.T) {

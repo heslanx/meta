@@ -116,15 +116,32 @@ func XMAFromThreadItem(item *slidetypes.ThreadItem) *slidetypes.XMAContent {
 	if item == nil || len(item.GenericXMA) == 0 {
 		return nil
 	}
-	var xma slidetypes.XMAContent
-	if err := json.Unmarshal(item.GenericXMA, &xma); err == nil {
-		return &xma
+	// REST metadata has different types from the native XMA model. Decode only
+	// the caption fields so unrelated layout or media fields cannot discard it.
+	type caption struct {
+		TitleText       string                  `json:"title_text"`
+		SubtitleText    string                  `json:"subtitle_text"`
+		CaptionBodyText string                  `json:"caption_body_text"`
+		EyebrowText     string                  `json:"eyebrow_text"`
+		TargetURL       string                  `json:"target_url"`
+		CTAButtons      []*slidetypes.CTAButton `json:"cta_buttons"`
 	}
-	var list []*slidetypes.XMAContent
-	if err := json.Unmarshal(item.GenericXMA, &list); err == nil && len(list) > 0 && list[0] != nil {
-		return list[0]
+	var parsed caption
+	if err := json.Unmarshal(item.GenericXMA, &parsed); err != nil {
+		var list []*caption
+		if err = json.Unmarshal(item.GenericXMA, &list); err != nil || len(list) == 0 || list[0] == nil {
+			return nil
+		}
+		parsed = *list[0]
 	}
-	return nil
+	return &slidetypes.XMAContent{
+		TitleText:       parsed.TitleText,
+		SubtitleText:    parsed.SubtitleText,
+		CaptionBodyText: parsed.CaptionBodyText,
+		EyebrowText:     parsed.EyebrowText,
+		TargetURL:       parsed.TargetURL,
+		CTAButtons:      parsed.CTAButtons,
+	}
 }
 
 // CardHTMLFromThreadItem rebuilds the formatted body of a card (caption plus CTA buttons) from a
