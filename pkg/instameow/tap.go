@@ -24,7 +24,6 @@ import (
 	"net/url"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
-	"go.mau.fi/mautrix-meta/pkg/messagix/useragent"
 )
 
 // PostbackButton is a tappable (non-link) button of a card.
@@ -41,8 +40,6 @@ func (c *Client) GetCardButtons(ctx context.Context, threadID, messageID string)
 	if c.mobileSession.Load() == nil {
 		h.Set("cookie", c.cookies.String())
 	}
-	h.Set("user-agent", useragent.IGAndroidUserAgent)
-	h.Set("x-ig-app-id", useragent.IGAndroidAppID)
 	reqURL := "https://i.instagram.com/api/v1/direct_v2/threads/" + url.PathEscape(threadID) + "/"
 	resp, body, err := c.http.MakeRequest(ctx, reqURL, http.MethodGet, h, nil, types.NONE)
 	if err != nil {

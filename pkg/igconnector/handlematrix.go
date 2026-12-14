@@ -550,16 +550,13 @@ func (ic *IGClient) HandleMatrixPollVote(ctx context.Context, msg *bridgev2.Matr
 	if err != nil {
 		return nil, err
 	}
-	all, err := ic.Client.GetCardButtons(ctx, meta.IGID, card.ID)
+	buttons, err := ic.Client.GetCardButtons(ctx, meta.IGID, card.ID)
 	if err != nil {
 		return nil, wrapInstagramError(err)
 	}
-	var buttons []instameow.PostbackButton
-	for _, button := range all {
-		if button.Title == msg.Content.Response.Answers[0] {
-			buttons = append(buttons, button)
-		}
-	}
+	buttons = slices.DeleteFunc(buttons, func(button instameow.PostbackButton) bool {
+		return button.Title != msg.Content.Response.Answers[0]
+	})
 	if len(buttons) != 1 {
 		return nil, errors.New("couldn't find exactly one button with that title on Instagram")
 	}
@@ -571,7 +568,6 @@ func (ic *IGClient) HandleMatrixPollVote(ctx context.Context, msg *bridgev2.Matr
 		ID:        msg.VoteTo.ID,
 		PartID:    networkid.PartID(buttonVotePartPrefix + otid),
 		SenderID:  networkid.UserID(ic.UserLogin.ID),
-		Metadata:  &metaid.MessageMetadata{},
 		Timestamp: time.Now(),
 	}}, nil
 }
