@@ -129,12 +129,9 @@ type ThreadItem struct {
 	ItemID string `json:"item_id"`
 	// MessageID is the `mid.$...` ID shared with the GraphQL/MQTT message ID, unlike the
 	// 35-digit decimal ItemID.
-	MessageID       string `json:"message_id"`
-	ItemType        string `json:"item_type"`
-	Text            string `json:"text"`
-	TitleText       string `json:"title_text"`
-	SubtitleText    string `json:"subtitle_text"`
-	CaptionBodyText string `json:"caption_body_text"`
+	MessageID string `json:"message_id"`
+	ItemType  string `json:"item_type"`
+	Text      string `json:"text"`
 	// Timestamp is in microseconds on the REST API (assumed, not documented in #338).
 	// It may be encoded as either a number or a string.
 	Timestamp  json.RawMessage `json:"timestamp"`
@@ -177,7 +174,7 @@ func (item *ThreadItem) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if len(item.Unrecognized) == 0 {
-		item.Unrecognized = unrecognizedKeys(data, "item_id", "message_id", "item_type", "timestamp", "cta_buttons", "generic_xma", "quick_replies", "text", "title_text", "subtitle_text", "caption_body_text")
+		item.Unrecognized = unrecognizedKeys(data, "item_id", "message_id", "item_type", "timestamp", "cta_buttons", "generic_xma", "quick_replies", "text", "title_text", "caption_body_text")
 	}
 	return nil
 }

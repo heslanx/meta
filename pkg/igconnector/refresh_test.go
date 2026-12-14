@@ -69,36 +69,6 @@ type refreshTransport func(*http.Request) (*http.Response, error)
 
 func (f refreshTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestPlanRefreshEditFlatCaptionWithoutDecrypting(t *testing.T) {
-	raw, err := os.ReadFile("../instameow/slidetypes/testdata/refresh_cards.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var response slidetypes.ThreadDetailsResponse
-	if err = json.Unmarshal(raw, &response); err != nil {
-		t.Fatal(err)
-	}
-	for i, tc := range []struct{ title, body, button string }{
-		{"Hey boss, want to get my fashion OS?", "Tap below to receive the link.", "GET 💚"},
-		{"The link is especially for my followers.", "Right after you follow me, I'll send you the link !", "Following"},
-	} {
-		t.Run(tc.button, func(t *testing.T) {
-			item := response.Thread.Items[i]
-			buttons := igconv.ButtonsFromItem(item)
-			cta := igconv.BuildCTAButtonsHTML(item.AllCTAButtons(), buttons.Postbacks, buttons.QuickReplies, igconv.CTAOptions{})
-			card := igconv.CardHTMLFromThreadItem(item, igconv.CTAOptions{})
-			got, send := planRefreshEdit(card, cta, nil, errors.New("can't decrypt the event"))
-			if !send || got == nil || got.MsgType != event.MsgText || got.Format != event.FormatHTML {
-				t.Fatalf("send=%v content=%+v", send, got)
-			}
-			if !strings.Contains(got.FormattedBody, "<strong>"+tc.title+"</strong>") ||
-				!strings.Contains(got.Body, tc.body) || !strings.Contains(got.FormattedBody, "[ "+tc.button+" ]") {
-				t.Errorf("rebuilt edit lost caption or button: %s", got.FormattedBody)
-			}
-		})
-	}
-}
-
 func TestPlanRefreshEditRESTCaptionWithoutDecrypting(t *testing.T) {
 	raw, err := os.ReadFile("../instameow/slidetypes/testdata/refresh_rest_cards.json")
 	if err != nil {
