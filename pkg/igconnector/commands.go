@@ -237,7 +237,7 @@ func refreshPortal(ce *commands.Event, login *bridgev2.UserLogin, targets []*dat
 			continue
 		}
 		result := refreshCard(ce, login, items, msg)
-		attached, attachErr := ce.Bridge.Network.(*IGConnector).attachButtonPoll(ce.Ctx, ce.Portal, login, items, msg)
+		attached, attachErr := ce.Bridge.Network.(*IGConnector).attachButtonPoll(ce.Ctx, ce.Portal, msg)
 		switch {
 		case attachErr != nil:
 			ce.Log.Debug().Str("message_id", string(msg.ID)).Str("reason", "button_poll_attach_failed").Msg("Failed refresh")
@@ -331,7 +331,7 @@ func sameButtons(a, b []*metaid.PostbackButton) bool {
 
 // refreshCard updates the stored buttons and the Matrix event of one bridged card.
 // It never sends anything to Instagram, and never needs to decrypt the old Matrix event.
-// The button poll is attached separately, see attachButtonPoll.
+// Pending button poll rows are recovered separately, see attachButtonPoll.
 func refreshCard(ce *commands.Event, login *bridgev2.UserLogin, items []*slidetypes.ThreadItem, msg *database.Message) refreshResult {
 	log := ce.Log.With().Str("message_id", string(msg.ID)).Logger()
 	meta, ok := msg.Metadata.(*metaid.MessageMetadata)
