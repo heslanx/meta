@@ -43,10 +43,6 @@ var (
 	ErrPostbackAmbiguous = errors.New("multiple buttons match")
 )
 
-func isURLCTA(cta *slidetypes.CTAButton) bool {
-	return cta.IsLink()
-}
-
 // Buttons are the tappable buttons recovered for a message. Postbacks are sent with
 // cta_type=postback, quick replies as plain text.
 type Buttons struct {
@@ -75,7 +71,7 @@ func (b *Buttons) add(other Buttons) {
 func ButtonsFromCTAs(ctas []*slidetypes.CTAButton) Buttons {
 	var out Buttons
 	for _, cta := range ctas {
-		if cta == nil || cta.Title == "" || isURLCTA(cta) {
+		if cta == nil || cta.Title == "" || cta.IsLink() {
 			continue
 		}
 		if cta.IsPostback() {
@@ -142,7 +138,7 @@ func xmaNeedsPostbackFetch(xma *slidetypes.XMAContent) bool {
 		return xma.TargetID == "" && xma.TargetURL == "" && (xma.TitleText != "" || xma.SubtitleText != "" || xma.CaptionBodyText != "")
 	}
 	for _, cta := range xma.CTAButtons {
-		if cta != nil && !isURLCTA(cta) && cta.Postback() == "" && !isQuickReplyCTAType(cta.CTAType) {
+		if cta != nil && !cta.IsLink() && cta.Postback() == "" && !isQuickReplyCTAType(cta.CTAType) {
 			return true
 		}
 	}
