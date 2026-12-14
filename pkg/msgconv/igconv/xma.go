@@ -146,14 +146,18 @@ const ButtonPollPartID = networkid.PartID("buttonpoll")
 
 // The answer ID is the title, which is also how the tap finds the button payload.
 func buttonPollPart(ctas []*slidetypes.CTAButton) *bridgev2.ConvertedMessagePart {
-	var answers []event.PollOption
-	seen := map[string]bool{}
+	titleCounts := map[string]int{}
 	for _, cta := range ctas {
-		if cta == nil || cta.Title == "" || seen[cta.Title] || xmaCTAButtonURL(cta.ActionURL) != nil {
-			continue
+		if cta != nil && xmaCTAButtonURL(cta.ActionURL) == nil {
+			titleCounts[cta.Title]++
 		}
-		seen[cta.Title] = true
-		answers = append(answers, event.PollOption{ID: cta.Title, MSC1767Message: event.MSC1767Message{Text: cta.Title}})
+	}
+	var answers []event.PollOption
+	for _, cta := range ctas {
+		// A repeated title can't be told apart when tapping, so it isn't offered.
+		if cta != nil && cta.Title != "" && xmaCTAButtonURL(cta.ActionURL) == nil && titleCounts[cta.Title] == 1 {
+			answers = append(answers, event.PollOption{ID: cta.Title, MSC1767Message: event.MSC1767Message{Text: cta.Title}})
+		}
 	}
 	if len(answers) == 0 {
 		return nil
