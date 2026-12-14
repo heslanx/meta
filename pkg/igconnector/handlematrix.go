@@ -193,9 +193,6 @@ func (ic *IGClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matri
 	if cli == nil {
 		return nil, wrapInstagramError(instameow.ErrClientIsNil)
 	}
-	if resp, handled, err := ic.handleButtonTap(ctx, msg); handled {
-		return resp, err
-	}
 	_, err := ic.ensureIGID(ctx, msg.Portal)
 	if errors.Is(err, instameow.ErrThreadNotFound) && msg.Content.MsgType == event.MsgText && msg.Portal.RoomType == database.RoomTypeDM {
 		// Allow sending text DMs even if the thread isn't known
@@ -536,6 +533,9 @@ func (ic *IGClient) HandleMatrixEdit(ctx context.Context, edit *bridgev2.MatrixE
 }
 
 func (ic *IGClient) HandleMatrixMessageRemove(ctx context.Context, msg *bridgev2.MatrixMessageRemove) error {
+	if isMatrixOnlyButtonPart(msg.TargetMessage) {
+		return nil
+	}
 	if ic.LoginMeta.Cookies == nil {
 		return bridgev2.ErrNotLoggedIn
 	}

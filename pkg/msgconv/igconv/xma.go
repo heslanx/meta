@@ -128,9 +128,27 @@ func xmaCTAButtonsHTML(ctas []*slidetypes.CTAButton) string {
 		out += fmt.Sprintf("<p>%s</p>", strings.Join(links, " - "))
 	}
 	if len(buttons) > 0 {
-		out += fmt.Sprintf("<p>%s<br>Reply to this message with a button's name or number to click it</p>", strings.Join(buttons, " - "))
+		out += fmt.Sprintf("<p>%s<br>Vote in the poll below to click a button</p>", strings.Join(buttons, " - "))
 	}
 	return out
+}
+
+// xmaButtonTitles returns the titles of the CTAs that aren't links, which are the tappable buttons.
+func xmaButtonTitles(ctas []*slidetypes.CTAButton) []string {
+	var titles []string
+	for _, cta := range ctas {
+		if cta == nil || cta.Title == "" {
+			continue
+		}
+		actionURL, err := url.Parse(cta.ActionURL)
+		if err == nil {
+			actionURL = unwrapLinkShim(actionURL)
+		}
+		if err != nil || (actionURL.Scheme != "https" && actionURL.Scheme != "http") {
+			titles = append(titles, cta.Title)
+		}
+	}
+	return titles
 }
 
 func xmaLooksLikeWhatsAppButton(xma *slidetypes.XMAContent) bool {

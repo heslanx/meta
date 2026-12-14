@@ -175,6 +175,9 @@ func (mc *MessageConverter) ToMatrix(
 				textPart.ID = XMATextBodyPartID
 				cm.Parts = append(cm.Parts, textPart)
 			}
+			if pollPart := buttonPollPart(content.XMA); pollPart != nil {
+				cm.Parts = append(cm.Parts, pollPart)
+			}
 		} else {
 			unrecognizedPart := mc.wrapUnsupportedContent(content)
 			unrecognizedPart.DontBridge = xmaLooksLikeWhatsAppButton(content.XMA)
