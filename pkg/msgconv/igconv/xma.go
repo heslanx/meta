@@ -135,13 +135,11 @@ func CardHTMLFromThreadItem(item *slidetypes.ThreadItem, opts CTAOptions) string
 	}
 	xma := XMAFromThreadItem(item)
 	if xma == nil {
-		buttons := ButtonsFromItem(item)
-		ctaHTML := xmaCTAButtonsHTML(item.AllCTAButtons(), buttons.Postbacks, buttons.QuickReplies, opts)
-		if ctaHTML != "" && item.Text != "" {
-			return "<p>" + event.TextToHTML(item.Text) + "</p>" + ctaHTML
-		}
-		return ctaHTML
+		xma = &slidetypes.XMAContent{}
 	}
+	xma.TitleText = cmp.Or(xma.TitleText, item.TitleText)
+	xma.SubtitleText = cmp.Or(xma.SubtitleText, item.SubtitleText)
+	xma.CaptionBodyText = cmp.Or(xma.CaptionBodyText, item.CaptionBodyText, item.Text)
 	if ctas := item.AllCTAButtons(); len(ctas) > 0 {
 		xma.CTAButtons = ctas
 	}
