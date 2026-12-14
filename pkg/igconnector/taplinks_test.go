@@ -99,7 +99,7 @@ func TestTapHTTPHandler(t *testing.T) {
 			var calls, resolves atomic.Int32
 			var resolveErr error
 			var logs strings.Builder
-			handler := &tapHandler{signer: signer, log: zerolog.New(&logs), once: newTapOnce(), resolve: func(_ context.Context, got igconv.TapTarget) (*tapAction, error) {
+			handler := &tapHandler{signer: signer, log: zerolog.New(&logs), once: &tapOnce{}, resolve: func(_ context.Context, got igconv.TapTarget) (*tapAction, error) {
 				resolves.Add(1)
 				if got != target {
 					t.Fatal("wrong button identity resolved")
@@ -170,7 +170,7 @@ func TestTapHTTPPreviewBlocked(t *testing.T) {
 	token := signer.Sign(target)
 	var calls atomic.Int32
 	var logs strings.Builder
-	handler := &tapHandler{signer: signer, log: zerolog.New(&logs), once: newTapOnce(), resolve: func(context.Context, igconv.TapTarget) (*tapAction, error) {
+	handler := &tapHandler{signer: signer, log: zerolog.New(&logs), once: &tapOnce{}, resolve: func(context.Context, igconv.TapTarget) (*tapAction, error) {
 		t.Fatal("preview must not resolve")
 		return nil, nil
 	}}
@@ -233,7 +233,7 @@ func TestTapHTTPIdempotencyAndRetry(t *testing.T) {
 	var calls atomic.Int32
 	var sendErr error
 	var resolveErr error
-	handler := &tapHandler{signer: signer, log: zerolog.Nop(), once: newTapOnce(), resolve: func(context.Context, igconv.TapTarget) (*tapAction, error) {
+	handler := &tapHandler{signer: signer, log: zerolog.Nop(), once: &tapOnce{}, resolve: func(context.Context, igconv.TapTarget) (*tapAction, error) {
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
@@ -272,7 +272,7 @@ func TestTapHTTPIdempotencyAndRetry(t *testing.T) {
 	waiting := make(chan struct{})
 	release := make(chan struct{})
 	var concurrent atomic.Int32
-	handler.once = newTapOnce()
+	handler.once = &tapOnce{}
 	handler.once.onWait = func() { close(waiting) }
 	handler.resolve = func(context.Context, igconv.TapTarget) (*tapAction, error) {
 		return &tapAction{button: &metaid.PostbackButton{Title: "Go", CTAType: string(igconv.TapPostback)}, send: func(context.Context, *metaid.PostbackButton) error {

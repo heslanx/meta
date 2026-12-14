@@ -154,10 +154,6 @@ type tapFlight struct {
 	err  error
 }
 
-func newTapOnce() *tapOnce {
-	return &tapOnce{done: make(map[string]struct{}), inflight: make(map[string]*tapFlight)}
-}
-
 // tapKey identifies one button of one message. Signed links and poll votes share it, so
 // whichever activates the button first is the only one that sends. The kind is part of the
 // key because a link whose kind doesn't match the stored button must still be rejected, not
@@ -271,7 +267,7 @@ func (h *tapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.once == nil {
-		h.once = newTapOnce()
+		h.once = &tapOnce{}
 	}
 	already, err := h.once.do(tapKey(target.Portal, target.MessageID, target.Index, target.Kind), func() error {
 		ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
