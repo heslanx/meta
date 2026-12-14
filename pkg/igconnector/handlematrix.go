@@ -464,6 +464,10 @@ func (ic *IGClient) HandleMatrixReactionRemove(ctx context.Context, msg *bridgev
 	if ic.LoginMeta.Cookies == nil {
 		return bridgev2.ErrNotLoggedIn
 	}
+	if ic.isKeycapButtonReaction(ctx, msg.Portal, msg.TargetReaction) {
+		// The keycap only activated a button and was never sent to Instagram as a reaction.
+		return nil
+	}
 	if ic.Client.HasNativeSession() {
 		meta, err := ic.ensureIGID(ctx, msg.Portal)
 		if err != nil {
@@ -485,10 +489,6 @@ func (ic *IGClient) HandleMatrixReactionRemove(ctx context.Context, msg *bridgev
 	if meta.IGID == "" {
 		// TODO fetch?
 		return fmt.Errorf("portal metadata missing IGID")
-	}
-	if ic.isKeycapButtonReaction(ctx, msg.Portal, msg.TargetReaction) {
-		// The keycap only activated a button and was never sent to Instagram as a reaction.
-		return nil
 	}
 	msgID, ok := metaid.ParseMessageID(msg.TargetReaction.MessageID).(metaid.ParsedFBMessageID)
 	if !ok {
