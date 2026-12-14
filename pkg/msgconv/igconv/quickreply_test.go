@@ -172,7 +172,7 @@ func TestPickButtonsTextQuickReplies(t *testing.T) {
 	if got := PickButtons(items, "", []string{"Yes", "Maybe later"}, 0); len(got.QuickReplies) != 2 {
 		t.Errorf("title match failed: %+v", got)
 	}
-	if got := PickPostbackButtons(items, "mid.$T", nil, 0); len(got) != 0 {
+	if got := PickButtons(items, "mid.$T", nil, 0).Postbacks; len(got) != 0 {
 		t.Errorf("quick replies leaked into postbacks: %+v", got)
 	}
 }

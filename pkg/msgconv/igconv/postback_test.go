@@ -248,16 +248,16 @@ func TestPickPostbackButtons(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := resp.GenericXMAItems()
-	if got := PickPostbackButtons(items, "", []string{"Yes", "No"}, 1700000100500); got[0].Payload != "old-yes" {
+	if got := PickButtons(items, "", []string{"Yes", "No"}, 1700000100500).Postbacks; got[0].Payload != "old-yes" {
 		t.Errorf("closest timestamp: got %+v", got)
 	}
-	if got := PickPostbackButtons(items, "", []string{"Yes"}, 0); got[0].Payload != "new-yes" {
+	if got := PickButtons(items, "", []string{"Yes"}, 0).Postbacks; got[0].Payload != "new-yes" {
 		t.Errorf("no timestamp should pick newest: got %+v", got)
 	}
-	if got := PickPostbackButtons(items, "", []string{"Other"}, 1700000200000); len(got) != 1 || got[0].Payload != "other" {
+	if got := PickButtons(items, "", []string{"Other"}, 1700000200000).Postbacks; len(got) != 1 || got[0].Payload != "other" {
 		t.Errorf("title filter: got %+v", got)
 	}
-	if got := PickPostbackButtons(items, "", []string{"Missing"}, 0); got != nil {
+	if got := PickButtons(items, "", []string{"Missing"}, 0).Postbacks; got != nil {
 		t.Errorf("expected nil for unmatched titles, got %+v", got)
 	}
 }
@@ -272,19 +272,19 @@ func TestPickPostbackButtonsByItemID(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := resp.GenericXMAItems()
-	if got := PickPostbackButtons(items, "A", nil, 1700000200000); len(got) != 1 || got[0].Payload != "a-yes" {
+	if got := PickButtons(items, "A", nil, 1700000200000).Postbacks; len(got) != 1 || got[0].Payload != "a-yes" {
 		t.Errorf("item ID must beat closer timestamp: got %+v", got)
 	}
-	if got := PickPostbackButtons(items, "A", nil, 0); len(got) != 1 || got[0].Payload != "a-yes" {
+	if got := PickButtons(items, "A", nil, 0).Postbacks; len(got) != 1 || got[0].Payload != "a-yes" {
 		t.Errorf("item ID without timestamp: got %+v", got)
 	}
-	if got := PickPostbackButtons(items, "", nil, 1700000200000); got != nil {
+	if got := PickButtons(items, "", nil, 1700000200000).Postbacks; got != nil {
 		t.Errorf("no ID and no titles must return nothing: got %+v", got)
 	}
-	if got := PickPostbackButtons(items, "plain-text-id", nil, 1700000200000); got != nil {
+	if got := PickButtons(items, "plain-text-id", nil, 1700000200000).Postbacks; got != nil {
 		t.Errorf("unrelated item ID must return nothing: got %+v", got)
 	}
-	if got := PickPostbackButtons(items, "C", []string{"Yes"}, 1700000200000); got != nil {
+	if got := PickButtons(items, "C", []string{"Yes"}, 1700000200000).Postbacks; got != nil {
 		t.Errorf("matched item without postbacks must not fall through: got %+v", got)
 	}
 }
@@ -299,18 +299,18 @@ func TestPickPostbackButtonsEmptyTitlesRecoverByMessageID(t *testing.T) {
 	}
 	items := resp.GenericXMAItems()
 	// Placeholder cards have no GraphQL titles; the message's own ID must find the card.
-	if got := PickPostbackButtons(items, "A", ctaTitles(nil), 1700000200000); len(got) != 1 || got[0].Payload != "a-yes" {
+	if got := PickButtons(items, "A", ctaTitles(nil), 1700000200000).Postbacks; len(got) != 1 || got[0].Payload != "a-yes" {
 		t.Errorf("empty titles + message ID must recover that card: got %+v", got)
 	}
-	if got := PickPostbackButtons(items, "", ctaTitles(nil), 1700000200000); got != nil {
+	if got := PickButtons(items, "", ctaTitles(nil), 1700000200000).Postbacks; got != nil {
 		t.Errorf("empty titles + empty ID must return nothing: got %+v", got)
 	}
 	// A plain text message: its ID is not a generic_xma item and there are no titles.
-	if got := PickPostbackButtons(items, "plain-text-id", ctaTitles(nil), 1700000200000); got != nil {
+	if got := PickButtons(items, "plain-text-id", ctaTitles(nil), 1700000200000).Postbacks; got != nil {
 		t.Errorf("plain text message must get no buttons: got %+v", got)
 	}
 	// Message ID that matches nothing still falls back to titles + timestamp.
-	if got := PickPostbackButtons(items, "other-id", []string{"Yes"}, 1700000100500); len(got) != 1 || got[0].Payload != "a-yes" {
+	if got := PickButtons(items, "other-id", []string{"Yes"}, 1700000100500).Postbacks; len(got) != 1 || got[0].Payload != "a-yes" {
 		t.Errorf("titles fallback: got %+v", got)
 	}
 }
@@ -351,13 +351,13 @@ func TestPickPostbackButtonsByMessageID(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := resp.GenericXMAItems()
-	if got := PickPostbackButtons(items, "mid.$AAA", nil, 0); len(got) != 1 || got[0].Payload != "a-yes" {
+	if got := PickButtons(items, "mid.$AAA", nil, 0).Postbacks; len(got) != 1 || got[0].Payload != "a-yes" {
 		t.Errorf("message_id match: got %+v", got)
 	}
-	if got := PickPostbackButtons(items, "2", nil, 0); len(got) != 1 || got[0].Payload != "b-yes" {
+	if got := PickButtons(items, "2", nil, 0).Postbacks; len(got) != 1 || got[0].Payload != "b-yes" {
 		t.Errorf("item_id match: got %+v", got)
 	}
-	if got := PickPostbackButtons(items, "plain-text-id", nil, 0); got != nil {
+	if got := PickButtons(items, "plain-text-id", nil, 0).Postbacks; got != nil {
 		t.Errorf("unrelated ID must not match: got %+v", got)
 	}
 }

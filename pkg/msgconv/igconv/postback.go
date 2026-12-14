@@ -159,11 +159,6 @@ func ItemIDFromMessageID(id networkid.MessageID) string {
 	return ""
 }
 
-// PickPostbackButtons is PickButtons restricted to the postback buttons.
-func PickPostbackButtons(items []*slidetypes.ThreadItem, wantItemID string, wantTitles []string, tsMS int64) []*metaid.PostbackButton {
-	return PickButtons(items, wantItemID, wantTitles, tsMS).Postbacks
-}
-
 // PickButtons finds the buttons (postbacks and quick replies) for a message in the button items
 // of a thread.
 //
