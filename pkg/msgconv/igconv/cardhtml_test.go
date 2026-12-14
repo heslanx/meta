@@ -17,7 +17,9 @@
 package igconv
 
 import (
+	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -31,6 +33,41 @@ func itemWithXMA(t *testing.T, raw string) *slidetypes.ThreadItem {
 		t.Fatal(err)
 	}
 	return &item
+}
+
+func TestCardHTMLFromThreadItemFlatCaption(t *testing.T) {
+	raw, err := os.ReadFile("../../instameow/slidetypes/testdata/refresh_cards.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response slidetypes.ThreadDetailsResponse
+	if err = json.Unmarshal(raw, &response); err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct {
+		title, subtitle, body, button string
+	}{
+		{"Hey boss, want to get my fashion OS?", "A & B", "Tap below to receive the link.", "GET 💚"},
+		{"The link is especially for my followers.", "", "Right after you follow me, I'll send you the link !", "Following"},
+	} {
+		t.Run(tc.button, func(t *testing.T) {
+			item := response.Thread.Items[i]
+			out := CardHTMLFromThreadItem(item, CTAOptions{})
+			// The existing renderer uses literal NBSPs, equivalent to &nbsp; in HTML.
+			normalized := strings.ReplaceAll(out, " ", "&nbsp;")
+			for _, want := range []string{"<strong>" + tc.title + "</strong>", "<p>" + strings.ReplaceAll(tc.body, "'", "&#39;") + "</p>", "[&nbsp;" + tc.button + "&nbsp;]"} {
+				if !strings.Contains(normalized, want) {
+					t.Errorf("missing %q in %s", want, normalized)
+				}
+			}
+			incoming := (&MessageConverter{}).wrapXMAWithButtons(context.Background(), &slidetypes.XMAContent{
+				TitleText: tc.title, SubtitleText: tc.subtitle, CaptionBodyText: tc.body, CTAButtons: item.AllCTAButtons(),
+			}, ButtonsFromItem(item))
+			if incoming == nil || incoming.Content.FormattedBody != out {
+				t.Errorf("rebuilt HTML differs from incoming card: %s", out)
+			}
+		})
+	}
 }
 
 const cardObject = `{"title_text":"Hello card","cta_buttons":[{"cta_type":"postback","title":"Go","postback_payload":"pb-1"}]}`
@@ -81,6 +118,22 @@ func TestCardHTMLFromThreadItem(t *testing.T) {
 		out := CardHTMLFromThreadItem(item, CTAOptions{})
 		if want := `<a href="https://example.com/a">[` + "\u00a0" + `A` + "\u00a0" + `]</a>`; !strings.Contains(out, want) || strings.Contains(out, " - ") || strings.Contains(out, "<ul>") {
 			t.Errorf("unexpected %s", out)
+		}
+	})
+	t.Run("nested caption takes precedence", func(t *testing.T) {
+		item := itemWithXMA(t, `{"title_text":"Nested title","subtitle_text":"Nested subtitle","caption_body_text":"Nested body","cta_buttons":[{"cta_type":"postback","title":"Go","postback_payload":"pb-1"}]}`)
+		item.TitleText, item.SubtitleText, item.CaptionBodyText, item.Text = "Flat title", "Flat subtitle", "Flat body", "Text"
+		want := "<strong>Nested title</strong><br>Nested subtitle<p>Nested body</p>" + `<div data-ig-cta="">[ Go ]</div>`
+		if out := CardHTMLFromThreadItem(item, CTAOptions{}); out != want {
+			t.Errorf("got %q, want %q", out, want)
+		}
+	})
+	t.Run("item text with nested buttons", func(t *testing.T) {
+		item := itemWithXMA(t, `{"cta_buttons":[{"cta_type":"postback","title":"Go","postback_payload":"pb-1"}]}`)
+		item.Text = "Hello & goodbye"
+		want := "<p>Hello &amp; goodbye</p>" + `<div data-ig-cta="">[ Go ]</div>`
+		if out := CardHTMLFromThreadItem(item, CTAOptions{}); out != want {
+			t.Errorf("got %q, want %q", out, want)
 		}
 	})
 	t.Run("empty", func(t *testing.T) {
