@@ -247,14 +247,8 @@ func newSendItemPostback(threadID, title, payload, clientContext string) *sendIt
 	}
 }
 
-// SendPostback taps a postback button by publishing a send_item request over the mqttbypass
-// socket. It doesn't wait for a response from the server.
-func (c *Client) SendPostback(ctx context.Context, threadID, title, payload string) (string, error) {
-	return c.SendPostbackWithContext(ctx, threadID, title, payload, "")
-}
-
-// SendPostbackWithContext is like SendPostback, but uses the given client context (the
-// offline threading ID) instead of generating one. An empty clientContext generates one.
+// SendPostbackWithContext publishes a postback over mqttbypass without waiting for a response.
+// An empty clientContext generates an offline threading ID.
 func (c *Client) SendPostbackWithContext(ctx context.Context, threadID, title, payload, clientContext string) (string, error) {
 	if c == nil {
 		return "", ErrClientIsNil

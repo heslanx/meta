@@ -64,7 +64,7 @@ func TestSendItemPostbackJSON(t *testing.T) {
 func TestSendPostbackValidatesInput(t *testing.T) {
 	c := newPostbackTestClient()
 	for _, args := range [][3]string{{"", "t", "p"}, {"id", "", "p"}, {"id", "t", ""}} {
-		if _, err := c.SendPostback(context.Background(), args[0], args[1], args[2]); err == nil {
+		if _, err := c.SendPostbackWithContext(context.Background(), args[0], args[1], args[2], ""); err == nil {
 			t.Errorf("expected error for %v", args)
 		}
 	}
