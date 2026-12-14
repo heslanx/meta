@@ -90,7 +90,7 @@ func TestXMACTAButtonsHTML(t *testing.T) {
 	ctas := parseCTAs(t, mixedCTAs)
 
 	t.Run("links and postbacks", func(t *testing.T) {
-		out := xmaCTAButtonsHTML(ctas, PostbackButtonsFromCTAs(ctas), nil, CTAOptions{})
+		out := xmaCTAButtonsHTML(ctas, ButtonsFromCTAs(ctas).Postbacks, nil, CTAOptions{})
 		for _, want := range []string{
 			`<div data-ig-cta="">`,
 			`<a href="https://example.com/a">[` + " " + `Website` + " " + `]</a>`,

@@ -85,11 +85,6 @@ func ButtonsFromCTAs(ctas []*slidetypes.CTAButton) Buttons {
 	return out
 }
 
-// PostbackButtonsFromCTAs extracts only the postback buttons of the CTAs.
-func PostbackButtonsFromCTAs(ctas []*slidetypes.CTAButton) []*metaid.PostbackButton {
-	return ButtonsFromCTAs(ctas).Postbacks
-}
-
 // ButtonsFromQuickReplies converts REST quick_replies entries. An entry whose payload carries
 // the GT-PB marker is a postback; everything else is a quick reply.
 func ButtonsFromQuickReplies(qrs []*slidetypes.QuickReply) Buttons {
