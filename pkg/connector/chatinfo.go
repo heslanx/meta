@@ -140,6 +140,11 @@ func (m *MetaClient) makeMinimalChatInfo(threadID int64, threadType table.Thread
 			event.EventUnstablePollResponse: powerDefault,
 		}}
 	}
+	if threadType == table.ENCRYPTED_OVER_WA_ONE_TO_ONE {
+		members.PowerLevels = &bridgev2.PowerLevelOverrides{Events: map[event.Type]int{
+			event.StateBeeperDisappearingTimer: powerDefault,
+		}}
+	}
 
 	roomType := database.RoomTypeDefault
 	if threadType == table.FOLDER {
@@ -257,6 +262,18 @@ func (m *MetaClient) wrapChatInfo(tbl table.ThreadInfo) *bridgev2.ChatInfo {
 	if tbl.GetFolderName() == folderE2EECutover {
 		chatInfo.ExtraUpdates = bridgev2.MergeExtraUpdaters(chatInfo.ExtraUpdates, markPortalAsEncrypted)
 	}
+	if tbl.GetCannotReplyReason() == "broadcast_chat_read_only" {
+		chatInfo.Members.PowerLevels = &bridgev2.PowerLevelOverrides{
+			EventsDefault: ptr.Ptr(powerAdmin),
+			Events: map[event.Type]int{
+				event.EventEncrypted:            powerDefault,
+				event.EventReaction:             powerDefault,
+				event.EventRedaction:            powerDefault,
+				event.EventUnstablePollResponse: powerDefault,
+				event.BeeperDeleteChat:          powerDefault,
+			},
+		}
+	}
 	dtit, ok := tbl.(*table.LSDeleteThenInsertThread)
 	if ok {
 		chatInfo.Members.TotalMemberCount = int(dtit.MemberCount)
@@ -287,12 +304,12 @@ func (m *MetaClient) wrapChatMember(tbl *table.LSAddParticipantIdToGroupThread) 
 }
 
 func (m *MetaClient) wrapChatInfoChange(
-	threadKey, participantID int64,
+	threadKey, participantID, senderID int64,
 	threadType table.ThreadType,
 	change *bridgev2.ChatInfoChange,
 	changeType string,
 ) *simplevent.ChatInfoChange {
-	return &simplevent.ChatInfoChange{
+	evt := &simplevent.ChatInfoChange{
 		EventMeta: simplevent.EventMeta{
 			Type: bridgev2.RemoteEventChatInfoChange,
 			LogContext: func(c zerolog.Context) zerolog.Context {
@@ -306,4 +323,8 @@ func (m *MetaClient) wrapChatInfoChange(
 		},
 		ChatInfoChange: change,
 	}
+	if senderID != 0 {
+		evt.Sender = m.makeEventSender(senderID)
+	}
+	return evt
 }

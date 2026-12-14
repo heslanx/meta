@@ -18,15 +18,25 @@ import (
 )
 
 type MessageMetadata struct {
-	FBThreadKey   int64 `json:"fb_thread_key,omitempty"`
-	EditTimestamp int64 `json:"edit_timestamp,omitempty"`
+	FBThreadKey     int64  `json:"fb_thread_key,omitempty"`
+	IGItemID        string `json:"ig_item_id,omitempty"`
+	IGClientContext string `json:"ig_client_context,omitempty"`
+	IGItemType      string `json:"ig_item_type,omitempty"`
+	ViewLimit       int    `json:"view_limit,omitzero"`
+	EditTimestamp   int64  `json:"edit_timestamp,omitempty"`
 	// Default direct media meta. Used for blob media, whatsapp media and old XMA media
 	DirectMediaMeta json.RawMessage `json:"direct_media_meta,omitempty"`
 	// New XMA direct media meta.
-	XMADirectMediaMeta json.RawMessage `json:"xma_media_meta,omitempty"`
+	XMADirectMediaMeta   json.RawMessage   `json:"xma_media_meta,omitempty"`
+	LinkPreviewMediaMeta []json.RawMessage `json:"link_preview_media_meta,omitempty"`
 	// Metadata for postponed fetching of XMA media.
 	XMAFetchMeta *XMAFetchMeta `json:"xma_fetch_meta,omitempty"`
 	XMAFetched   bool          `json:"xma_fetched,omitempty"`
+	// Postback buttons of generic_xma cards (see https://github.com/mautrix/meta/issues/338).
+	PostbackButtons []*PostbackButton `json:"postback_buttons,omitempty"`
+	// Quick replies of text or XMA messages. Tapping one posts its title as text. Kept apart
+	// from PostbackButtons, which are sent with cta_type=postback.
+	QuickReplies []*PostbackButton `json:"quick_replies,omitempty"`
 
 	PollID        int64              `json:"poll_id,omitzero"`
 	PollQuestion  string             `json:"poll_question,omitempty"`
@@ -52,6 +62,36 @@ func (m *MessageMetadata) GetFBThreadKey(portalID networkid.PortalID) int64 {
 	return ParseFBPortalID(portalID)
 }
 
+// PostbackButton is a tappable generic_xma button whose payload has been recovered.
+type PostbackButton struct {
+	Title   string `json:"title"`
+	Payload string `json:"payload"`
+	CTAType string `json:"cta_type,omitempty"`
+}
+
+// CTATypeQuickReply is the CTAType of quick reply buttons.
+const CTATypeQuickReply = "quick_reply"
+
+// IsQuickReply reports whether the button is a quick reply (sent as text) rather than a postback.
+func (b *PostbackButton) IsQuickReply() bool {
+	return b != nil && b.CTAType == CTATypeQuickReply
+}
+
+// TapButtons returns postbacks, then quick replies. `!ig tap N` indexes this list.
+func TapButtons(postbacks, quickReplies []*PostbackButton) []*PostbackButton {
+	out := make([]*PostbackButton, 0, len(postbacks)+len(quickReplies))
+	out = append(out, postbacks...)
+	return append(out, quickReplies...)
+}
+
+// TapButtons returns the combined postback and quick reply list of the message.
+func (m *MessageMetadata) TapButtons() []*PostbackButton {
+	if m == nil {
+		return nil
+	}
+	return TapButtons(m.PostbackButtons, m.QuickReplies)
+}
+
 type XMAFetchMeta struct {
 	TargetURL string `json:"target_url,omitempty"`
 	TargetID  int64  `json:"target_id,omitempty"`
@@ -72,8 +112,10 @@ type UserLoginMetadata struct {
 	IGID                   string                        `json:"igid,omitempty"`
 	NativeSession          *types.NativeSession          `json:"native_session,omitempty"`
 	NativePushKeys         *pushcrypto.NativePushKeys    `json:"native_push_keys,omitempty"`
+	NativePushToken        string                        `json:"native_push_token,omitempty"`
 	InstagramNativeSession *types.InstagramNativeSession `json:"instagram_native_session,omitempty"`
 	HistoryDevice          *securehistory.Device         `json:"history_device,omitempty"`
+	HistorySkipped         bool                          `json:"history_skipped,omitempty"`
 
 	// Thread backfill state
 	BackfillCompleted     bool   `json:"backfill_completed,omitempty"`
@@ -83,8 +125,11 @@ type UserLoginMetadata struct {
 
 func (m *UserLoginMetadata) CopyFrom(other any) {
 	updated := *other.(*UserLoginMetadata)
-	if m.Platform.IsMessenger() && updated.Platform.IsMessenger() && m.HistoryDevice != nil {
-		updated.HistoryDevice = m.HistoryDevice
+	if m.Platform.IsMessenger() && updated.Platform.IsMessenger() {
+		if m.HistoryDevice != nil {
+			updated.HistoryDevice = m.HistoryDevice
+		}
+		updated.HistorySkipped = m.HistorySkipped
 	}
 	*m = updated
 }
@@ -111,6 +156,9 @@ type PortalMetadata struct {
 	IGThreadID string `json:"ig_thread_id,omitempty"`
 
 	EphemeralSettingTimestamp int64 `json:"ephemeral_setting_timestamp,omitempty"`
+	CheckedActivityTS         int64 `json:"checked_activity_ts,omitempty"`
+
+	CommunitySyncStale bool `json:"community_sync_stale,omitempty"`
 }
 
 func (meta *PortalMetadata) JID(id networkid.PortalID) waTypes.JID {

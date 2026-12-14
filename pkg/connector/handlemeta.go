@@ -45,6 +45,7 @@ const (
 	FBConsentRequired         status.BridgeStateErrorCode = "fb-consent-required"
 	FBCheckpointRequired      status.BridgeStateErrorCode = "fb-checkpoint-required"
 	MetaProxyUpdateFail       status.BridgeStateErrorCode = "meta-proxy-update-fail"
+	MetaNoNativeSession       status.BridgeStateErrorCode = "meta-no-native-session"
 	IGNotSupported            status.BridgeStateErrorCode = "meta-ig-not-supported"
 )
 
@@ -66,6 +67,7 @@ func init() {
 		MetaInboxLoadFailed:       "Facebook keeps failing to load your messages",
 		MetaPermanentError:        "Unknown permanent connection error",
 		MetaProxyUpdateFail:       "Failed to update proxy",
+		MetaNoNativeSession:       "Please log in to Facebook again to update your connection",
 		IGNotSupported:            "This bridge no longer supports Instagram",
 	})
 }
@@ -76,6 +78,13 @@ func (m *MetaClient) handleMetaEvent(ctx context.Context, rawEvt any) {
 	switch evt := rawEvt.(type) {
 	case *table.LSTable:
 		log.Trace().Any("table", evt).Msg("Got new event")
+		log.Debug().Strs("table_fields", evt.NonNilFields()).Msg("Got new table")
+		for _, dis := range evt.LSDisableSyncForSyncGroup {
+			log.Debug().
+				Int64("sync_group", dis.SyncGroup).
+				Any("unrecognized", dis.Unrecognized).
+				Msg("Meta disabled sync for sync group")
+		}
 		for _, rng := range evt.LSInsertNewMessageRange {
 			log.Debug().Any("message_range", rng).Msg("Message range in publish response")
 		}
@@ -130,8 +139,12 @@ func (m *MetaClient) handleMetaEvent(ctx context.Context, rawEvt any) {
 			m.sendBridgeState(m.metaState)
 		}
 	case *messagix.PermanentErrorEvent:
-		// TODO do full reconnect in some cases?
 		if websocket.CloseStatus(evt.Err) == dgw.CloseStatusUnauthorized {
+			if m.canReconnect() {
+				log.Debug().Err(evt.Err).Msg("Doing full reconnect after socket was closed as unauthorized")
+				go m.FullReconnect()
+				return
+			}
 			m.permanentErrored.Store(true)
 			m.metaState = status.BridgeState{
 				StateEvent: status.StateBadCredentials,
@@ -273,6 +286,10 @@ func (m *MetaClient) syncGhost(ctx context.Context, info types.UserInfo) {
 
 func (m *MetaClient) parseTable(ctx context.Context, tbl *table.LSTable) (innerQueue []bridgev2.RemoteEvent) {
 	for _, cutover := range tbl.LSCreateOpenToE2EEThreadLink {
+		zerolog.Ctx(ctx).Debug().
+			Int64("open_thread_id", cutover.OpenThreadID).
+			Int64("armadillo_thread_id", cutover.ArmadilloThreadID).
+			Msg("Got open to E2EE thread link")
 		if err := m.storeThreadCutover(ctx, cutover); err != nil {
 			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to persist thread cutover mapping")
 		}
@@ -295,6 +312,7 @@ func (m *MetaClient) parseTable(ctx context.Context, tbl *table.LSTable) (innerQ
 		activeThreads.Add(dit.ThreadKey)
 	}
 	innerQueue = make([]bridgev2.RemoteEvent, 0, 8)
+	m.handleCommunitySyncTables(ctx, tbl)
 	for _, jid := range tbl.LSUpdateThreadAuthorityAndMappingWithOTIDFromJID {
 		waThreadMap[jid.ThreadKey] = jid.ThreadJID
 		if err := m.Main.DB.PutHybridThreadMapping(ctx, m.UserLogin.ID, jid.ThreadKey, jid.ThreadJID, 0); err != nil {
@@ -318,6 +336,17 @@ func (m *MetaClient) parseTable(ctx context.Context, tbl *table.LSTable) (innerQ
 			},
 		})
 	}
+	adminMessageSenders := make(map[int64]int64)
+	for _, msg := range tbl.LSInsertMessage {
+		if !msg.IsAdminMessage {
+			continue
+		}
+		if prev, ok := adminMessageSenders[msg.ThreadKey]; ok && prev != msg.SenderId {
+			adminMessageSenders[msg.ThreadKey] = 0
+		} else {
+			adminMessageSenders[msg.ThreadKey] = msg.SenderId
+		}
+	}
 	params := threadMaps{
 		ctx:           ctx,
 		m:             m,
@@ -325,6 +354,8 @@ func (m *MetaClient) parseTable(ctx context.Context, tbl *table.LSTable) (innerQ
 		syncs:         threadResyncs,
 		activeThreads: activeThreads,
 		waThreadMap:   waThreadMap,
+
+		adminMessageSenders: adminMessageSenders,
 	}
 
 	for _, thread := range tbl.LSVerifyThreadExists {
@@ -346,9 +377,14 @@ func (m *MetaClient) parseTable(ctx context.Context, tbl *table.LSTable) (innerQ
 	for _, contact := range tbl.LSVerifyContactRowExists {
 		blocks[contact.GetFBID()] = new(contact.IsBlocked || contact.BlockedByViewerStatus != 0)
 	}
+	leftThreads := make(exmaps.Set[int64])
 	for _, thread := range tbl.LSDeleteThenInsertThread {
 		fbKey := thread.ThreadKey
 		thread.ThreadKey = params.MapWhatsAppThreadKey(thread.ThreadKey)
+		if thread.ThreadType == table.GROUP_THREAD && thread.CannotReplyReason == "viewer_not_subscribed" {
+			leftThreads.Add(thread.ThreadKey)
+			continue
+		}
 		if thread.ThreadType.IsWhatsApp() {
 			m.historyReadStates.Set(thread.ThreadKey, historyReadState{thread.LastReadWatermarkTimestampMs, thread.LastActivityTimestampMs})
 		}
@@ -375,6 +411,13 @@ func (m *MetaClient) parseTable(ctx context.Context, tbl *table.LSTable) (innerQ
 	for _, thread := range tbl.LSUpdateOrInsertThread {
 		fbKey := thread.ThreadKey
 		thread.ThreadKey = params.MapWhatsAppThreadKey(thread.ThreadKey)
+		if leftThreads.Has(thread.ThreadKey) {
+			continue
+		} else if thread.ThreadType == table.GROUP_THREAD && thread.CannotReplyReason == "viewer_not_subscribed" {
+			leftThreads.Add(thread.ThreadKey)
+			delete(threadResyncs, thread.ThreadKey)
+			continue
+		}
 		if _, ok := threadResyncs[thread.ThreadKey]; ok {
 			continue
 		}
@@ -400,6 +443,17 @@ func (m *MetaClient) parseTable(ctx context.Context, tbl *table.LSTable) (innerQ
 
 			UncertainReceiver: thread.ThreadType == table.UNKNOWN_THREAD_TYPE,
 		}
+	}
+
+	for threadKey := range leftThreads {
+		delete(threadExists, threadKey)
+		innerQueue = append(innerQueue, &simplevent.ChatDelete{
+			EventMeta: simplevent.EventMeta{
+				Type:      bridgev2.RemoteEventChatDelete,
+				PortalKey: m.makeFBPortalKey(threadKey, table.GROUP_THREAD),
+			},
+			OnlyForMe: true,
+		})
 	}
 
 	// Deleting a thread will cancel all further events, so handle those first
@@ -440,7 +494,7 @@ func (m *MetaClient) parseTable(ctx context.Context, tbl *table.LSTable) (innerQ
 
 	blockUpdates := make(map[int64]*simplevent.ChatInfoChange)
 	updateBlock := func(contactID int64, isBlocked bool, changeType string) {
-		blockUpdates[contactID] = m.wrapChatInfoChange(contactID, 0, table.UNKNOWN_THREAD_TYPE, &bridgev2.ChatInfoChange{
+		blockUpdates[contactID] = m.wrapChatInfoChange(contactID, 0, 0, table.UNKNOWN_THREAD_TYPE, &bridgev2.ChatInfoChange{
 			ChatInfo: &bridgev2.ChatInfo{
 				UserBlocked: new(isBlocked),
 			},
@@ -589,6 +643,14 @@ func (m *MetaClient) handleDeleteThenInsertMessage(tk handlerParams, msg *table.
 func (m *MetaClient) handleDeleteThenInsertMessageRequest(tk handlerParams, msg *table.LSDeleteThenInsertMessageRequest) bridgev2.RemoteEvent {
 	// Status 1 means the thread is in the pending/message request folder.
 	isMessageRequest := msg.MessageRequestStatus == 1
+	zerolog.Ctx(tk.ctx).Debug().
+		Int64("thread_key", msg.ThreadKey).
+		Int64("portal_thread_id", tk.ID).
+		Int64("thread_type", int64(tk.Type)).
+		Bool("has_sync", tk.Sync != nil).
+		Int64("message_request_status", msg.MessageRequestStatus).
+		Int64("unknown", msg.Unknown).
+		Msg("Got message request status")
 	if err := m.Main.DB.SetHybridThreadMessageRequest(tk.ctx, m.UserLogin.ID, msg.ThreadKey, isMessageRequest); err != nil {
 		zerolog.Ctx(tk.ctx).Warn().Err(err).Msg("Failed to persist hybrid message request status")
 	}
@@ -599,7 +661,7 @@ func (m *MetaClient) handleDeleteThenInsertMessageRequest(tk handlerParams, msg 
 		tk.Sync.Info.MessageRequest = ptr.Ptr(isMessageRequest)
 		return nil
 	}
-	return m.wrapChatInfoChange(tk.ID, 0, tk.Type, &bridgev2.ChatInfoChange{
+	return m.wrapChatInfoChange(tk.ID, 0, 0, tk.Type, &bridgev2.ChatInfoChange{
 		ChatInfo: &bridgev2.ChatInfo{
 			MessageRequest: ptr.Ptr(isMessageRequest),
 		},
@@ -681,7 +743,7 @@ func (m *MetaClient) handleMoveThreadToE2EE(tk handlerParams, msg *table.LSMoveT
 		tk.Sync.Info.ExtraUpdates = bridgev2.MergeExtraUpdaters(tk.Sync.Info.ExtraUpdates, markPortalAsEncrypted)
 		return nil
 	}
-	return m.wrapChatInfoChange(tk.ID, 0, tk.Type, &bridgev2.ChatInfoChange{
+	return m.wrapChatInfoChange(tk.ID, 0, 0, tk.Type, &bridgev2.ChatInfoChange{
 		ChatInfo: &bridgev2.ChatInfo{
 			ExtraUpdates: markPortalAsEncrypted,
 		},
@@ -720,7 +782,7 @@ func (m *MetaClient) handleUpdateThreadName(tk handlerParams, evt *table.LSSyncU
 	if tk.Type.IsOneToOne() && !m.Main.Bridge.Config.PrivateChatPortalMeta {
 		return nil
 	}
-	return m.wrapChatInfoChange(tk.ID, 0, tk.Type, &bridgev2.ChatInfoChange{
+	return m.wrapChatInfoChange(tk.ID, 0, tk.AdminMessageSender, tk.Type, &bridgev2.ChatInfoChange{
 		ChatInfo: &bridgev2.ChatInfo{
 			Name: &evt.ThreadName,
 		},
@@ -731,7 +793,7 @@ func (m *MetaClient) handleSetThreadImage(tk handlerParams, evt *table.LSSetThre
 	if tk.Type.IsOneToOne() && !m.Main.Bridge.Config.PrivateChatPortalMeta {
 		return nil
 	}
-	return m.wrapChatInfoChange(tk.ID, 0, tk.Type, &bridgev2.ChatInfoChange{
+	return m.wrapChatInfoChange(tk.ID, 0, tk.AdminMessageSender, tk.Type, &bridgev2.ChatInfoChange{
 		ChatInfo: &bridgev2.ChatInfo{
 			Avatar: wrapAvatar(evt.ImageURL),
 		},
@@ -750,7 +812,7 @@ func (m *MetaClient) handleUpdateMuteSetting(tk handlerParams, evt *table.LSUpda
 		tk.Sync.Info.UserLocal.MutedUntil = &mutedUntil
 		return nil
 	}
-	return m.wrapChatInfoChange(tk.ID, 0, tk.Type, &bridgev2.ChatInfoChange{
+	return m.wrapChatInfoChange(tk.ID, 0, 0, tk.Type, &bridgev2.ChatInfoChange{
 		ChatInfo: &bridgev2.ChatInfo{
 			UserLocal: &bridgev2.UserLocalPortalInfo{
 				MutedUntil: &mutedUntil,
@@ -766,7 +828,7 @@ func (m *MetaClient) handleAddParticipant(tk handlerParams, evt *table.LSAddPart
 	}
 	memberMap := make(bridgev2.ChatMemberMap, 1)
 	memberMap.Add(m.wrapChatMember(evt))
-	return m.wrapChatInfoChange(tk.ID, evt.ContactId, tk.Type, &bridgev2.ChatInfoChange{
+	return m.wrapChatInfoChange(tk.ID, evt.ContactId, tk.AdminMessageSender, tk.Type, &bridgev2.ChatInfoChange{
 		MemberChanges: &bridgev2.ChatMemberList{
 			MemberMap: memberMap,
 		},
@@ -792,7 +854,7 @@ func (m *MetaClient) handleRemoveParticipant(tk handlerParams, evt *table.LSRemo
 		Membership:     event.MembershipLeave,
 		PrevMembership: event.MembershipJoin,
 	})
-	return m.wrapChatInfoChange(tk.ID, evt.ParticipantId, tk.Type, &bridgev2.ChatInfoChange{
+	return m.wrapChatInfoChange(tk.ID, evt.ParticipantId, tk.AdminMessageSender, tk.Type, &bridgev2.ChatInfoChange{
 		MemberChanges: &bridgev2.ChatMemberList{
 			MemberMap: memberMap,
 		},
@@ -880,6 +942,8 @@ type threadMaps struct {
 	syncs         map[int64]*FBChatResync
 	activeThreads exmaps.Set[int64]
 	waThreadMap   map[int64]int64
+
+	adminMessageSenders map[int64]int64
 }
 
 func (tm threadMaps) MapWhatsAppThreadKey(fbKey int64) int64 {
@@ -898,6 +962,8 @@ type handlerParams struct {
 	Sync   *FBChatResync
 
 	ThreadMsgID string
+
+	AdminMessageSender int64
 
 	vtes          map[int64]*table.LSVerifyThreadExists
 	syncs         map[int64]*FBChatResync
@@ -948,6 +1014,8 @@ func collectPortalEvents[T ThreadKeyable](
 			Portal:      p.m.makeFBPortalKey(threadKey, threadType),
 			Sync:        sync,
 			ThreadMsgID: threadMsgID,
+
+			AdminMessageSender: p.adminMessageSenders[msg.GetThreadKey()],
 
 			vtes:          p.vtes,
 			syncs:         p.syncs,

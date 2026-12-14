@@ -258,7 +258,7 @@ func (mc *MessageConverter) reuploadMediaToWhatsApp(ctx context.Context, evt *ev
 		mimeType = http.DetectContentType(data)
 	}
 	if content.MSC3245Voice != nil && mimeType != "audio/mp4" && ffmpeg.Supported() {
-		data, err = ffmpeg.ConvertBytes(ctx, data, ".m4a", []string{}, []string{"-c:a", "aac"}, mimeType)
+		data, err = ffmpeg.ConvertBytes(ctx, data, ".m4a", []string{"-f", "ogg"}, []string{"-c:a", "aac"}, mimeType)
 		if err != nil {
 			return nil, "", nil, fmt.Errorf("%w voice message to m4a: %w", bridgev2.ErrMediaConvertFailed, err)
 		}
@@ -362,7 +362,11 @@ func (mc *MessageConverter) getVideoThumbnail(ctx context.Context, content *even
 	if !ffmpeg.Supported() {
 		return nil, 0, 0, fmt.Errorf("no thumbnail in event and ffmpeg is not available")
 	}
-	thumbData, err := ffmpeg.ConvertBytes(ctx, data, ".jpg", []string{}, []string{"-frames:v", "1", "-vf", "scale='if(gt(iw,ih),min(960,iw),-2)':'if(gt(iw,ih),-2,min(960,ih))'", "-update", "1", "-f", "image2"}, mimeType)
+	demuxer := ffmpeg.DemuxerFromMime(mimeType)
+	if demuxer == "" {
+		return nil, 0, 0, fmt.Errorf("no demuxer found for mimetype %s", mimeType)
+	}
+	thumbData, err := ffmpeg.ConvertBytes(ctx, data, ".jpg", []string{"-f", demuxer}, []string{"-frames:v", "1", "-vf", "scale='if(gt(iw,ih),min(960,iw),-2)':'if(gt(iw,ih),-2,min(960,ih))'", "-update", "1", "-f", "image2"}, mimeType)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("failed to extract first frame: %w", err)
 	}
@@ -433,6 +437,7 @@ func (mc *MessageConverter) wrapWhatsAppMedia(
 		output = &waConsumerApplication.ConsumerApplication_Content_VideoMessage{VideoMessage: videoMsg}
 	case event.MsgAudio:
 		_, isVoice := evt.Content.Raw["org.matrix.msc3245.voice"]
+		waveform, duration := mediadl.GetAudioInfo(content)
 		audioMsg := &waConsumerApplication.ConsumerApplication_AudioMessage{
 			PTT: &isVoice,
 		}
@@ -441,7 +446,8 @@ func (mc *MessageConverter) wrapWhatsAppMedia(
 				Transport: reuploaded,
 			},
 			Ancillary: &waMediaTransport.AudioTransport_Ancillary{
-				Seconds: proto.Uint32(uint32(content.Info.Duration / 1000)),
+				Seconds:  proto.Uint32(uint32(duration / 1000)),
+				Waveform: waveform,
 			},
 		})
 		output = &waConsumerApplication.ConsumerApplication_Content_AudioMessage{AudioMessage: audioMsg}

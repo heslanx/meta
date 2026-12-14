@@ -71,7 +71,7 @@ func TestInstagramCookieLoginIncludesOptionalRoutingCookies(t *testing.T) {
 }
 
 func TestInstagramNativeCredentialsStep(t *testing.T) {
-	assertInstagramCredentialsStep(t, instagramCredentialsStep("Enter your credentials"))
+	assertInstagramCredentialsStep(t, instagramCredentialsStep(msgStepCredentialsInstructions.Message()))
 }
 
 func TestInstagramNativeReconnectDefaultsUsername(t *testing.T) {
@@ -136,6 +136,12 @@ func TestInstagramNativeLoginUsesClientHTTPTransport(t *testing.T) {
 		t.Fatalf("failed to start native login: %v", err)
 	}
 	assertInstagramCredentialsStep(t, step)
+	if login.client != nil {
+		t.Fatal("native login created the client before credentials were submitted")
+	}
+	if err = login.newClient(context.Background()); err != nil {
+		t.Fatalf("failed to create native login client: %v", err)
+	}
 	if login.client.GetHTTP().HTTP.Transport != transport {
 		t.Fatal("native login did not install the client HTTP transport")
 	}

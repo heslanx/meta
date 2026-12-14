@@ -19,6 +19,7 @@ package instameow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 	"go.mau.fi/mautrix-meta/pkg/messagix/graphql"
+	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 )
 
@@ -35,6 +37,10 @@ func (c *Client) SendMessage(ctx context.Context, req *slidetypes.SendTextReques
 
 func (c *Client) SendMedia(ctx context.Context, req *slidetypes.SendMediaRequest) (*slidetypes.SendMediaResponse, error) {
 	return makeGraphQLRequest[*slidetypes.SendMediaResponse](ctx, c, "IGDirectMediaSendMutation", req, true)
+}
+
+func (c *Client) SendStoreSticker(ctx context.Context, req *slidetypes.SendStoreStickerRequest) (*slidetypes.SendStoreStickerResponse, error) {
+	return makeGraphQLRequest[*slidetypes.SendStoreStickerResponse](ctx, c, "IGDirectStoreStickerSendMutation", req, true)
 }
 
 func (c *Client) EditMessage(ctx context.Context, req *slidetypes.EditMessageRequest) (*slidetypes.EditMessageResponse, error) {
@@ -143,6 +149,31 @@ func (c *Client) SearchUsers(ctx context.Context, query string) (*slidetypes.Sea
 	return makeGraphQLRequest[*slidetypes.SearchResponse](ctx, c, "IGDOmniPickerSearchResultsListQuery", slidetypes.SearchRequest{SearchText: query}, true)
 }
 
+const nativeStickerTraySize = 240
+
+func (c *Client) GetStickerTray(ctx context.Context) (*slidetypes.StickerTrayResponse, error) {
+	if c.HasNativeSession() {
+		return c.getNativeStickerTray(ctx)
+	}
+	return makeGraphQLRequest[*slidetypes.StickerTrayResponse](ctx, c, "IGDComposerRichContentStickersV2Query", slidetypes.StickerTrayRequest{}, true)
+}
+
+func (c *Client) getNativeStickerTray(ctx context.Context) (*slidetypes.StickerTrayResponse, error) {
+	resp, err := makeNativeGraphQLRequest[*slidetypes.StickerTrayResponse](ctx, c, "IGStickerConsolidatedQuery", "xig_igd_stickers_query", &slidetypes.NativeStickerTrayRequest{
+		Data: slidetypes.NativeStickerTrayQuery{
+			StickerTypes:        []string{"FIRST_PARTY_STICKER"},
+			PreferredSizeConfig: slidetypes.StickerSizeConfig{Full: nativeStickerTraySize},
+			RequestSurface:      "direct_sticker",
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch sticker tray: %w", err)
+	} else if resp == nil {
+		return nil, errors.New("sticker tray missing from response")
+	}
+	return resp, nil
+}
+
 func (c *Client) CreateGroup(ctx context.Context, req *slidetypes.CreateGroupRequest) (*slidetypes.CreateGroupResponse, error) {
 	return makeGraphQLRequest[*slidetypes.CreateGroupResponse](ctx, c, "useCreateOpenGroupThreadOffMsysMutation", req, true)
 }
@@ -179,6 +210,9 @@ func (c *Client) SetUserBlocked(ctx context.Context, userID string, blocked bool
 type noResp = json.RawMessage
 
 func (c *Client) checkAccountNotice(ctx context.Context) {
+	if c.HasNativeSession() {
+		return
+	}
 	c.noticeCheckLock.Lock()
 	if time.Since(c.lastNoticeCheck) < 8*time.Hour {
 		c.noticeCheckLock.Unlock()
@@ -198,11 +232,26 @@ func (c *Client) checkAccountNotice(ctx context.Context) {
 	}
 }
 
+const graphQLErrorCodeRateLimited = 1675004
+
+func isGraphQLRateLimitError(resp *types.ErrorResponse) bool {
+	if resp.ErrorCode == graphQLErrorCodeRateLimited {
+		return true
+	}
+	for _, gqlErr := range resp.Errors {
+		if gqlErr != nil && gqlErr.Code == graphQLErrorCodeRateLimited {
+			return true
+		}
+	}
+	return false
+}
+
 func makeGraphQLRequest[T any](ctx context.Context, c *Client, name string, req any, allowReload bool) (resp T, err error) {
 	if c == nil {
 		err = ErrClientIsNil
 		return
 	}
+	allowReload = allowReload && !c.HasNativeSession()
 	_, respData, err := c.http.MakeGraphQLRequest(ctx, name, req)
 	if err != nil {
 		c.checkResponseError(err)
@@ -230,7 +279,7 @@ func makeGraphQLRequest[T any](ctx context.Context, c *Client, name string, req 
 			Msg("Got please reload page error, reloading index and retrying")
 		didReload, reloadErr := c.ReloadIndex(context.WithoutCancel(ctx))
 		if reloadErr != nil {
-			zerolog.Ctx(ctx).Err(err).Msg("Failed to reload page to retry GraphQL request")
+			zerolog.Ctx(ctx).Err(reloadErr).Msg("Failed to reload page to retry GraphQL request")
 		} else if didReload {
 			zerolog.Ctx(ctx).Debug().Msg("Successfully reloaded index, retrying GraphQL request")
 			return makeGraphQLRequest[T](ctx, c, name, req, false)
@@ -238,5 +287,9 @@ func makeGraphQLRequest[T any](ctx context.Context, c *Client, name string, req 
 			zerolog.Ctx(ctx).Debug().Msg("Didn't reload index, not retrying GraphQL request")
 		}
 	}
-	return wrappedResp.Data, wrappedResp.AsError()
+	err = wrappedResp.AsError()
+	if err != nil && isGraphQLRateLimitError(&wrappedResp.ErrorResponse) {
+		err = fmt.Errorf("%w: %w", httpclient.ErrRateLimited, err)
+	}
+	return wrappedResp.Data, err
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -42,10 +43,11 @@ type HTTPClient struct {
 	websocketClient *http.Client
 	proxyAddr       string
 	proxyLock       sync.Mutex
-	GetNewProxy     func(reason string) (string, error)
+	GetNewProxy     func(ctx context.Context, reason string) (string, error)
 	instagramNative atomic.Bool
 
 	LogRedactedLoginResponses bool
+	USDID                     string
 }
 
 type Client interface {
@@ -140,12 +142,6 @@ func (c *HTTPClient) SetConfig(settings exhttp.ClientSettings) {
 	}
 	if oldLSSyncHTTP != nil {
 		oldLSSyncHTTP.CloseIdleConnections()
-	}
-
-	if DisableTLSVerification {
-		c.HTTP.Transport.(*http.Transport).TLSClientConfig = &tls.Config{
-			InsecureSkipVerify: true,
-		}
 	}
 }
 
@@ -253,11 +249,11 @@ func (c *HTTPClient) SetProxy(proxyAddr string) error {
 	return nil
 }
 
-func (c *HTTPClient) UpdateProxy(reason string) bool {
+func (c *HTTPClient) UpdateProxy(ctx context.Context, reason string) bool {
 	if c == nil || c.GetNewProxy == nil {
 		return true
 	}
-	if proxyAddr, err := c.GetNewProxy(reason); err != nil {
+	if proxyAddr, err := c.GetNewProxy(ctx, reason); err != nil {
 		c.log.Err(err).Str("reason", reason).Msg("Failed to get new proxy")
 		return false
 	} else if err = c.SetProxy(proxyAddr); err != nil {
@@ -267,7 +263,7 @@ func (c *HTTPClient) UpdateProxy(reason string) bool {
 	return true
 }
 
-func (c *HTTPClient) changeProxyAfter(prevProxy, reason string) bool {
+func (c *HTTPClient) changeProxyAfter(ctx context.Context, prevProxy, reason string) bool {
 	if c.GetNewProxy == nil {
 		return false
 	}
@@ -276,7 +272,7 @@ func (c *HTTPClient) changeProxyAfter(prevProxy, reason string) bool {
 	if c.proxyAddr != prevProxy {
 		return true
 	}
-	proxyAddr, err := c.GetNewProxy(reason)
+	proxyAddr, err := c.GetNewProxy(ctx, reason)
 	if err != nil {
 		c.log.Err(err).Str("reason", reason).Msg("Failed to get new proxy")
 		return false
@@ -441,6 +437,32 @@ func GetErrorRedirectURL(err error) string {
 	return ""
 }
 
+func (c *HTTPClient) instagramNativeAccountError(status int, headers http.Header, body []byte) error {
+	if !c.instagramNative.Load() || status < 400 || headers.Get("authorization") == "" || !bytes.Contains(body, []byte(`_required"`)) {
+		return nil
+	}
+	var resp struct {
+		Message      string `json:"message"`
+		LogoutReason int    `json:"logout_reason"`
+		Challenge    struct {
+			URL string `json:"url"`
+		} `json:"challenge"`
+		CheckpointURL string `json:"checkpoint_url"`
+	}
+	if json.Unmarshal(body, &resp) != nil {
+		return nil
+	}
+	switch resp.Message {
+	case "login_required":
+		return fmt.Errorf("%w: login_required (logout_reason %d)", ErrTokenInvalidated, resp.LogoutReason)
+	case "challenge_required":
+		return RedirectedError{Type: ErrChallengeRequired, URL: resp.Challenge.URL}
+	case "checkpoint_required":
+		return RedirectedError{Type: ErrCheckpointRequired, URL: resp.CheckpointURL}
+	}
+	return nil
+}
+
 func accountVerificationPath(path string) (challenge, checkpoint bool) {
 	path = "/" + strings.Trim(path, "/") + "/"
 	challenge = strings.Contains(path, "/challenge/") ||
@@ -555,7 +577,7 @@ func (c *HTTPClient) makeRequest(
 				Int("status_code", resp.StatusCode).
 				Msg("Request successful")
 			return resp, respDat, nil
-		} else if errors.Is(err, ErrRateLimited) && !changedProxy && !isClientHTTP(resp, err) && c.changeProxyAfter(proxyAddr, "rate_limited") {
+		} else if errors.Is(err, ErrRateLimited) && !changedProxy && !isClientHTTP(resp, err) && c.changeProxyAfter(ctx, proxyAddr, "rate_limited") {
 			changedProxy = true
 			logContext(c.log.Warn().Err(err)).
 				Str("url", url).
@@ -641,7 +663,7 @@ func (c *HTTPClient) makeRequestOnce(ctx context.Context, httpClient *http.Clien
 		if challengePath || checkpointPath {
 			err = errors.Unwrap(err)
 		}
-		c.UpdateProxy(fmt.Sprintf("http request error: %v", err.Error()))
+		c.UpdateProxy(ctx, fmt.Sprintf("http request error: %v", err.Error()))
 		return nil, nil, fmt.Errorf("%w: %w", ErrRequestFailed, err)
 	}
 	responseBody, readErr := io.ReadAll(response.Body)
@@ -649,6 +671,8 @@ func (c *HTTPClient) makeRequestOnce(ctx context.Context, httpClient *http.Clien
 		return response, responseBody, ErrRateLimited
 	} else if readErr != nil {
 		return response, nil, fmt.Errorf("%w: %w", ErrResponseReadFailed, readErr)
+	} else if err = c.instagramNativeAccountError(response.StatusCode, headers, responseBody); err != nil {
+		return response, responseBody, err
 	}
 
 	if response.StatusCode >= 400 {

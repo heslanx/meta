@@ -19,24 +19,21 @@ package igconnector
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
-	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exsync"
-	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/status"
 
 	"go.mau.fi/mautrix-meta/pkg/instameow"
+	"go.mau.fi/mautrix-meta/pkg/instameow/directtypes"
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
@@ -53,22 +50,36 @@ type IGClient struct {
 	caughtUp     *exsync.Event
 	catchingUpTo int64
 
-	pendingGroupCreations *exsync.Set[string]
+	pendingGroupCreations  *exsync.Set[string]
+	recentNativeItems      *exsync.RingBuffer[string, string]
+	recentNativePolls      *exsync.RingBuffer[int64, networkid.MessageID]
+	missingThreads         *exsync.Set[string]
+	nativeUsersWithoutFBID *exsync.Map[int64, *directtypes.User]
+
 	stopConnectAttempt    atomic.Pointer[context.CancelFunc]
+	vettedDeviceNonceLock sync.Mutex
 	stopChatBackfill      atomic.Pointer[context.CancelFunc]
 	chatBackfillLock      sync.Mutex
 	newLogin              bool
 	resyncChatsSince      atomic.Pointer[time.Time]
 	pushRegistrationLock  sync.Mutex
-	mailboxProcessed      atomic.Bool
 	resetReconnecting     atomic.Bool
-	waitMailboxProcessed  chan struct{}
+	waitMailboxProcessed  atomic.Pointer[chan struct{}]
 	permanentErrored      atomic.Bool
+	rejectedResnapshot    atomic.Bool
 	webPushStaleReported  atomic.Bool
 	webPushChecking       atomic.Bool
 	webPushCandidates     *exsync.Set[networkid.PortalID]
 	stopPeriodicReconnect atomic.Pointer[context.CancelFunc]
 	accountStateRechecks  atomic.Int32
+	lastFullReconnect     time.Time
+
+	stickerLock          sync.Mutex
+	stickerTray          []*slidetypes.StickerTraySection
+	stickerTrayErr       error
+	stickerTrayFetchedAt time.Time
+	stickerPacks         *exsync.Map[string, cachedStickerPack]
+	stickerPackLock      exsync.KeyedMutex[string]
 }
 
 func (ic *IGConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLogin) error {
@@ -83,74 +94,43 @@ func (ic *IGConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		caughtUp:  exsync.NewEvent(),
 
 		pendingGroupCreations: exsync.NewSet[string](),
+		recentNativeItems:     exsync.NewRingBuffer[string, string](128),
+		recentNativePolls:     exsync.NewRingBuffer[int64, networkid.MessageID](128),
+		missingThreads:        exsync.NewSet[string](),
 		webPushCandidates:     exsync.NewSet[networkid.PortalID](),
+		stickerPacks:          exsync.NewMap[string, cachedStickerPack](),
+
+		nativeUsersWithoutFBID: exsync.NewMap[int64, *directtypes.User](),
 	}
-	c.mailboxProcessed.Store(true)
 	login.Client = c
 	return nil
 }
 
 var _ bridgev2.NetworkAPI = (*IGClient)(nil)
 
-var getProxyClient = &http.Client{Timeout: 30 * time.Second}
-
-type respGetProxy struct {
-	ProxyURL string `json:"proxy_url"`
-}
-
-// TODO this should be moved into mautrix-go
-
-func (ic *IGConnector) getProxy(reason string) (string, error) {
-	if ic.Config.GetProxyFrom == "" {
-		return ic.Config.Proxy, nil
-	}
-	parsed, err := url.Parse(ic.Config.GetProxyFrom)
-	if err != nil {
-		return "", fmt.Errorf("failed to parse address: %w", err)
-	}
-	q := parsed.Query()
-	q.Set("reason", reason)
-	parsed.RawQuery = q.Encode()
-	req, err := http.NewRequest(http.MethodGet, parsed.String(), nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to prepare request: %w", err)
-	}
-	req.Header.Set("User-Agent", mautrix.DefaultUserAgent)
-	resp, err := getProxyClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("failed to send request: %w", err)
-	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
-	if resp.StatusCode >= 300 || resp.StatusCode < 200 {
-		return "", fmt.Errorf("unexpected status code %d", resp.StatusCode)
-	}
-	var respData respGetProxy
-	err = json.NewDecoder(resp.Body).Decode(&respData)
-	if err != nil {
-		return "", fmt.Errorf("failed to decode response: %w", err)
-	}
-	return respData.ProxyURL, nil
+func (ic *IGClient) saveNativeSession(ctx context.Context, session *types.InstagramNativeSession) error {
+	ic.LoginMeta.InstagramNativeSession = session
+	return ic.UserLogin.Save(ctx)
 }
 
 func (ic *IGClient) ensureIGClient() {
 	if ic.LoginMeta.Cookies != nil && ic.Client == nil && ic.LoginMeta.Platform == types.Instagram {
 		ic.LoginMeta.Cookies.Platform = ic.LoginMeta.Platform
 		ic.Client = instameow.NewClient(instameow.ClientParams{
-			Cookies:       ic.LoginMeta.Cookies,
-			Log:           ic.UserLogin.Log.With().Str("component", "instameow").Logger(),
-			Settings:      ic.Main.Bridge.GetHTTPClientSettings(),
-			EventHandler:  ic.handleIGEvent,
-			DisableTyping: ic.Main.Config.DisableTyping,
-			NativeSession: ic.LoginMeta.InstagramNativeSession,
-			SaveNativeSession: func(ctx context.Context, session *types.InstagramNativeSession) error {
-				ic.LoginMeta.InstagramNativeSession = session
-				return ic.UserLogin.Save(ctx)
-			},
+			Cookies:           ic.LoginMeta.Cookies,
+			Log:               ic.UserLogin.Log.With().Str("component", "instameow").Logger(),
+			Settings:          ic.Main.Bridge.GetHTTPClientSettings(),
+			EventHandler:      ic.handleIGEvent,
+			DisableTyping:     ic.Main.Config.DisableTyping,
+			NativeSession:     ic.LoginMeta.InstagramNativeSession,
+			OwnFBID:           metaid.ParseUserLoginID(ic.UserLogin.ID),
+			SaveNativeSession: ic.saveNativeSession,
 
 			LogRedactedLoginResponses: ic.Main.Config.LogRedactedLoginResponses,
 		})
+		if ic.Main.Config.ProxyOther && ic.Main.Bridge.Config.Proxy.IsConfigured() {
+			ic.Client.GetHTTP().GetNewProxy = ic.Main.Bridge.GetProxy
+		}
 	}
 }
 
@@ -180,6 +160,9 @@ func (ic *IGClient) Connect(ctx context.Context) {
 		zerolog.Ctx(ctx).Debug().Msg("No saved seq ID")
 	}
 	ic.connectWithRetry(mailboxCtx, ctx, 0)
+	if ic.IsLoggedIn() {
+		go ic.refreshVettedDeviceNonces(ctx, false)
+	}
 }
 
 const MaxConnectRetries = 10
@@ -194,6 +177,9 @@ func (ic *IGClient) errorToBridgeState(ctx context.Context, err error) (state *s
 			state.Error = MetaRedirectedToLoginPage
 		} else if errors.Is(err, httpclient.ErrUserIDIsZero) {
 			state.Error = MetaUserIDIsZero
+		}
+		if ic.LoginMeta.InstagramNativeSession == nil {
+			ic.Main.saveInstagramWebDevice(ctx, ic.UserLogin.User, ic.LoginMeta.Cookies)
 		}
 		ic.LoginMeta.Cookies = nil
 		err = ic.UserLogin.Save(ctx)
@@ -259,15 +245,12 @@ func (ic *IGClient) connectWithRetry(retryCtx, ctx context.Context, attempts int
 		})
 		return
 	}
-	if ic.Main.Config.ProxyOther && (ic.Main.Config.GetProxyFrom != "" || ic.Main.Config.Proxy != "") {
-		cli.GetHTTP().GetNewProxy = ic.Main.getProxy
-		if !cli.GetHTTP().UpdateProxy("connect") {
-			ic.UserLogin.BridgeState.Send(status.BridgeState{
-				StateEvent: status.StateUnknownError,
-				Error:      MetaProxyUpdateFail,
-			})
-			return
-		}
+	if !cli.GetHTTP().UpdateProxy(ctx, "connect") {
+		ic.UserLogin.BridgeState.Send(status.BridgeState{
+			StateEvent: status.StateUnknownError,
+			Error:      MetaProxyUpdateFail,
+		})
+		return
 	}
 	ic.permanentErrored.Store(false)
 	if attempts > 0 {
@@ -342,6 +325,14 @@ func (ic *IGClient) connectWithRetry(retryCtx, ctx context.Context, attempts int
 				Error:      MetaGraphQLError,
 				Message:    gqlErr.Message,
 			})
+		} else if attempts < MaxConnectRetries && (errors.Is(err, instameow.ErrInboxMissingViewer) || (cli.HasNativeSession() && (isInstagramTimeout(err) ||
+			errors.Is(err, httpclient.ErrRequestFailed) ||
+			errors.Is(err, httpclient.ErrResponseReadFailed)))) {
+			ic.UserLogin.BridgeState.Send(status.BridgeState{
+				StateEvent: status.StateTransientDisconnect,
+				Error:      MetaConnectError,
+			})
+			ic.connectWithRetry(retryCtx, ctx, attempts+1)
 		} else {
 			ic.UserLogin.BridgeState.Send(status.BridgeState{
 				StateEvent: status.StateUnknownError,
@@ -424,9 +415,56 @@ func (ic *IGClient) IsThisUser(ctx context.Context, userID networkid.UserID) boo
 }
 
 func (ic *IGClient) LogoutRemote(ctx context.Context) {
-	// TODO actual logout request?
+	cli := ic.Client
+	if cli == nil {
+		ic.ensureIGClient()
+		if cli = ic.Client; cli != nil && !cli.GetHTTP().UpdateProxy(ctx, "logout") {
+			cli = nil
+		}
+	}
+	if cli != nil {
+		if err := cli.Logout(ctx); err != nil {
+			zerolog.Ctx(ctx).Err(err).Msg("Failed to log out of Instagram")
+		}
+	}
 	ic.Disconnect()
 	ic.LoginMeta.Cookies = nil
+}
+
+func (ic *IGClient) refreshVettedDeviceNonces(ctx context.Context, force bool) {
+	ic.vettedDeviceNonceLock.Lock()
+	defer ic.vettedDeviceNonceLock.Unlock()
+	cli := ic.Client
+	session := ic.LoginMeta.InstagramNativeSession
+	if cli == nil || session == nil || session.UserID == "" {
+		return
+	}
+	log := zerolog.Ctx(ctx)
+	stored, err := ic.Main.DB.GetInstagramVettedDeviceNonces(ctx, ic.UserLogin.UserMXID)
+	if err != nil {
+		log.Err(err).Msg("Failed to load Instagram vetted device nonces")
+		return
+	}
+	var current *types.InstagramVettedDeviceNonces
+	if nonces, ok := stored[session.UserID]; ok {
+		if !force && time.Since(time.Unix(nonces.Timestamp, 0)) < vettedDeviceNonceRefreshInterval {
+			return
+		}
+		current = &nonces
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	nonces, err := cli.FetchInstagramVettedDeviceNonces(fetchCtx, current)
+	if err != nil {
+		log.Warn().Err(err).Msg("Failed to fetch Instagram vetted device nonces")
+		return
+	} else if nonces == nil {
+		log.Debug().Msg("Instagram returned no vetted device nonces")
+		return
+	}
+	if err = ic.Main.DB.PutInstagramVettedDeviceNonces(ctx, ic.UserLogin.UserMXID, session.UserID, *nonces); err != nil {
+		log.Err(err).Msg("Failed to save Instagram vetted device nonces")
+	}
 }
 
 func (ic *IGClient) cancelPeriodicReconnect() {
@@ -458,6 +496,7 @@ func (ic *IGClient) schedulePeriodicReconnect(ctx context.Context) {
 }
 
 const accountStateRecheckBaseDelay = 5 * time.Minute
+const vettedDeviceNonceRefreshInterval = 24 * time.Hour
 
 func (ic *IGClient) scheduleAccountStateRecheck() {
 	attempt := ic.accountStateRechecks.Add(1) - 1
@@ -514,4 +553,9 @@ func (ic *IGClient) FullReconnect(seqIDOnly, reconnectionStateOnly bool) {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to delete reconnection state")
 	}
 	ic.Connect(ctx)
+	ic.lastFullReconnect = time.Now()
+}
+
+func (ic *IGClient) canReconnect() bool {
+	return time.Since(ic.lastFullReconnect) > time.Duration(ic.Main.Config.MinFullReconnectIntervalSeconds)*time.Second && ic.LoginMeta.Cookies != nil
 }
