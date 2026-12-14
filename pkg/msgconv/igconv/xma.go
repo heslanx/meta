@@ -113,11 +113,7 @@ func xmaCTAButtonsHTML(ctas []*slidetypes.CTAButton) string {
 		if cta == nil || cta.Title == "" {
 			continue
 		}
-		actionURL, err := url.Parse(cta.ActionURL)
-		if err == nil {
-			actionURL = unwrapLinkShim(actionURL)
-		}
-		if err == nil && (actionURL.Scheme == "https" || actionURL.Scheme == "http") {
+		if actionURL := xmaCTAButtonURL(cta.ActionURL); actionURL != nil {
 			links = append(links, fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(actionURL.String()), html.EscapeString(cta.Title)))
 		} else {
 			buttons = append(buttons, html.EscapeString(cta.Title))
@@ -133,22 +129,53 @@ func xmaCTAButtonsHTML(ctas []*slidetypes.CTAButton) string {
 	return out
 }
 
-// xmaButtonTitles returns the titles of the CTAs that aren't links, which are the tappable buttons.
-func xmaButtonTitles(ctas []*slidetypes.CTAButton) []string {
-	var titles []string
+func xmaCTAButtonURL(rawURL string) *url.URL {
+	actionURL, err := url.Parse(rawURL)
+	if err != nil {
+		return nil
+	}
+	actionURL = unwrapLinkShim(actionURL)
+	if actionURL.Scheme != "https" && actionURL.Scheme != "http" {
+		return nil
+	}
+	return actionURL
+}
+
+// ButtonPollPartID identifies the Matrix-only poll for an XMA card's buttons.
+const ButtonPollPartID = networkid.PartID("buttonpoll")
+
+// The answer ID is the title, which is also how the tap finds the button payload.
+func buttonPollPart(ctas []*slidetypes.CTAButton) *bridgev2.ConvertedMessagePart {
+	var answers []event.PollOption
+	seen := map[string]bool{}
 	for _, cta := range ctas {
-		if cta == nil || cta.Title == "" {
+		if cta == nil || cta.Title == "" || seen[cta.Title] || xmaCTAButtonURL(cta.ActionURL) != nil {
 			continue
 		}
-		actionURL, err := url.Parse(cta.ActionURL)
-		if err == nil {
-			actionURL = unwrapLinkShim(actionURL)
-		}
-		if err != nil || (actionURL.Scheme != "https" && actionURL.Scheme != "http") {
-			titles = append(titles, cta.Title)
-		}
+		seen[cta.Title] = true
+		answers = append(answers, event.PollOption{ID: cta.Title, MSC1767Message: event.MSC1767Message{Text: cta.Title}})
 	}
-	return titles
+	if len(answers) == 0 {
+		return nil
+	}
+	const question = "Click a button"
+	return &bridgev2.ConvertedMessagePart{
+		ID:   ButtonPollPartID,
+		Type: event.EventUnstablePollStart,
+		Content: &event.MessageEventContent{
+			MsgType: event.MsgText,
+			Body:    question,
+		},
+		Extra: map[string]any{
+			"org.matrix.msc1767.message": []event.ExtensibleText{{MimeType: "text/plain", Body: question}},
+			"org.matrix.msc3381.poll.start": event.PollStart{
+				Kind:          "org.matrix.msc3381.poll.disclosed",
+				MaxSelections: 1,
+				Question:      event.MSC1767Message{Text: question},
+				Answers:       answers,
+			},
+		},
+	}
 }
 
 func xmaLooksLikeWhatsAppButton(xma *slidetypes.XMAContent) bool {

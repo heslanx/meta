@@ -175,7 +175,7 @@ func (mc *MessageConverter) ToMatrix(
 				textPart.ID = XMATextBodyPartID
 				cm.Parts = append(cm.Parts, textPart)
 			}
-			if pollPart := buttonPollPart(content.XMA); pollPart != nil {
+			if pollPart := buttonPollPart(content.XMA.CTAButtons); pollPart != nil {
 				cm.Parts = append(cm.Parts, pollPart)
 			}
 		} else {

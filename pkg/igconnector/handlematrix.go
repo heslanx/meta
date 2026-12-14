@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -42,10 +43,12 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/methods"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 	"go.mau.fi/mautrix-meta/pkg/metaid"
+	"go.mau.fi/mautrix-meta/pkg/msgconv/igconv"
 	"go.mau.fi/mautrix-meta/pkg/msgconv/textfmt"
 )
 
 var (
+	_ bridgev2.PollHandlingNetworkAPI        = (*IGClient)(nil)
 	_ bridgev2.EditHandlingNetworkAPI        = (*IGClient)(nil)
 	_ bridgev2.ReactionHandlingNetworkAPI    = (*IGClient)(nil)
 	_ bridgev2.RedactionHandlingNetworkAPI   = (*IGClient)(nil)
@@ -532,8 +535,50 @@ func (ic *IGClient) HandleMatrixEdit(ctx context.Context, edit *bridgev2.MatrixE
 	return nil
 }
 
+const buttonVotePartPrefix = "buttonvote:"
+
+func (ic *IGClient) HandleMatrixPollStart(context.Context, *bridgev2.MatrixPollStart) (*bridgev2.MatrixMessageResponse, error) {
+	return nil, errors.New("polls started in this room aren't bridged to Instagram")
+}
+
+func (ic *IGClient) HandleMatrixPollVote(ctx context.Context, msg *bridgev2.MatrixPollVote) (*bridgev2.MatrixMessageResponse, error) {
+	card, ok := metaid.ParseMessageID(msg.VoteTo.ID).(metaid.ParsedFBMessageID)
+	if msg.VoteTo.PartID != igconv.ButtonPollPartID || !ok || len(msg.Content.Response.Answers) != 1 {
+		return nil, errors.New("only votes on button polls are sent to Instagram")
+	}
+	meta, err := ic.ensureIGID(ctx, msg.Portal)
+	if err != nil {
+		return nil, err
+	}
+	all, err := ic.Client.GetCardButtons(ctx, meta.IGID, card.ID)
+	if err != nil {
+		return nil, wrapInstagramError(err)
+	}
+	var buttons []instameow.PostbackButton
+	for _, button := range all {
+		if button.Title == msg.Content.Response.Answers[0] {
+			buttons = append(buttons, button)
+		}
+	}
+	if len(buttons) != 1 {
+		return nil, errors.New("couldn't find exactly one button with that title on Instagram")
+	}
+	otid := strconv.FormatInt(getOTID(msg.InputTransactionID), 10)
+	if err = ic.Client.SendPostback(ctx, meta.IGID, buttons[0], otid); err != nil {
+		return nil, wrapInstagramError(err)
+	}
+	return &bridgev2.MatrixMessageResponse{DB: &database.Message{
+		ID:        msg.VoteTo.ID,
+		PartID:    networkid.PartID(buttonVotePartPrefix + otid),
+		SenderID:  networkid.UserID(ic.UserLogin.ID),
+		Metadata:  &metaid.MessageMetadata{},
+		Timestamp: time.Now(),
+	}}, nil
+}
+
 func (ic *IGClient) HandleMatrixMessageRemove(ctx context.Context, msg *bridgev2.MatrixMessageRemove) error {
-	if isMatrixOnlyButtonPart(msg.TargetMessage) {
+	// Matrix-only polls and votes share the card's ID, so don't unsend them on Instagram.
+	if msg.TargetMessage.PartID == igconv.ButtonPollPartID || strings.HasPrefix(string(msg.TargetMessage.PartID), buttonVotePartPrefix) {
 		return nil
 	}
 	if ic.LoginMeta.Cookies == nil {

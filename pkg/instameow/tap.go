@@ -22,9 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 
-	"go.mau.fi/mautrix-meta/pkg/messagix/methods"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 	"go.mau.fi/mautrix-meta/pkg/messagix/useragent"
 )
@@ -90,10 +88,7 @@ func (c *Client) GetCardButtons(ctx context.Context, threadID, messageID string)
 // SendPostback taps a postback button by publishing it over mqttbypass (as in mautrix/meta#338).
 // Posting to broadcast/text must not be used: it can clear the session.
 func (c *Client) SendPostback(ctx context.Context, threadID string, button PostbackButton, clientContext string) error {
-	if clientContext == "" {
-		clientContext = strconv.FormatInt(methods.GenerateEpochID(), 10)
-	}
-	body, err := json.Marshal(map[string]string{
+	body, _ := json.Marshal(map[string]string{
 		"action":           "send_item",
 		"item_type":        "text",
 		"text":             button.Title,
@@ -103,8 +98,5 @@ func (c *Client) SendPostback(ctx context.Context, threadID string, button Postb
 		"thread_id":        threadID,
 		"client_context":   clientContext,
 	})
-	if err != nil {
-		return err
-	}
 	return c.publishMQTTBypass(ctx, body)
 }
