@@ -300,12 +300,6 @@ func newSendItemQuickReply(threadID, title, payload, clientContext string) *send
 	return body
 }
 
-// SendQuickReply taps a quick reply by publishing a text send_item request over the mqttbypass
-// socket. It doesn't wait for a response from the server.
-func (c *Client) SendQuickReply(ctx context.Context, threadID, title, payload, clientContext string) (string, error) {
-	return c.SendQuickReplyWithContext(ctx, threadID, title, payload, clientContext)
-}
-
 // SendQuickReplyWithContext sends the quick reply title as text, with the payload fields only if
 // the payload is non-empty. An empty clientContext generates one. It never uses broadcast/text.
 func (c *Client) SendQuickReplyWithContext(ctx context.Context, threadID, title, payload, clientContext string) (string, error) {

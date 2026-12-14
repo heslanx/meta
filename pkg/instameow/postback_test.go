@@ -236,11 +236,11 @@ func TestSendQuickReplyBody(t *testing.T) {
 func TestSendQuickReplyValidatesInput(t *testing.T) {
 	c := newPostbackTestClient()
 	for _, args := range [][2]string{{"", "t"}, {"id", ""}} {
-		if _, err := c.SendQuickReply(context.Background(), args[0], args[1], "p", ""); err == nil {
+		if _, err := c.SendQuickReplyWithContext(context.Background(), args[0], args[1], "p", ""); err == nil {
 			t.Errorf("expected error for %v", args)
 		}
 	}
-	if _, err := (*Client)(nil).SendQuickReply(context.Background(), "id", "t", "", ""); !errors.Is(err, ErrClientIsNil) {
+	if _, err := (*Client)(nil).SendQuickReplyWithContext(context.Background(), "id", "t", "", ""); !errors.Is(err, ErrClientIsNil) {
 		t.Errorf("nil client: %v", err)
 	}
 }
