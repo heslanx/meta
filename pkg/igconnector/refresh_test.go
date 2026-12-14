@@ -177,22 +177,17 @@ func TestRefreshAllStoredMessagesWithoutDecrypting(t *testing.T) {
 	if err != nil || len(stored.Metadata.(*metaid.MessageMetadata).QuickReplies) != 1 {
 		t.Fatal("refreshed button not persisted")
 	}
-	if len(matrix.polls) != 125 {
-		t.Fatalf("expected one button poll per card, got %d", len(matrix.polls))
-	}
-	for _, poll := range matrix.polls {
-		start, ok := poll.Raw["org.matrix.msc3381.poll.start"].(event.PollStart)
-		if !ok || start.Question.Text != "Card" || start.MaxSelections != 1 || len(start.Answers) != 1 || start.Answers[0].Text != "Reply" {
-			t.Fatalf("unexpected poll: %+v", poll.Raw)
-		}
+	// Old cards cannot gain adjacent polls through SendMessage, even with an old timestamp.
+	if len(matrix.polls) != 0 {
+		t.Fatalf("refresh created %d late polls", len(matrix.polls))
 	}
 	for _, target := range targets {
 		parts, err := bridge.DB.Message.GetAllPartsByID(ctx, "", target.ID)
-		if err != nil || len(parts) != 2 || parts[1].PartID != metaid.ButtonPollPartID || !isButtonPoll(parts[1]) || parts[1].MXID == "" {
+		if err != nil || len(parts) != 1 {
 			t.Fatalf("card %s has parts %+v, %v", target.ID, parts, err)
 		}
 	}
-	t.Run("refreshing again never adds a second poll", func(t *testing.T) {
+	t.Run("refreshing again never adds a poll", func(t *testing.T) {
 		before := len(matrix.polls)
 		counts := refreshPortal(ce, login, targets)
 		if counts[refreshFailed] != 0 || len(matrix.polls) != before {
@@ -215,6 +210,12 @@ func TestRefreshAllStoredMessagesWithoutDecrypting(t *testing.T) {
 	})
 
 	t.Run("button polls are never refreshed as cards", func(t *testing.T) {
+		existing := *stored
+		existing.PartID, existing.MXID = metaid.ButtonPollPartID, "$existing-poll"
+		existing.Metadata = &metaid.MessageMetadata{ButtonPoll: true, QuickReplies: stored.Metadata.(*metaid.MessageMetadata).QuickReplies}
+		if err := bridge.DB.Message.Insert(ctx, &existing); err != nil {
+			t.Fatal(err)
+		}
 		parts, err := bridge.DB.Message.GetAllPartsByID(ctx, "", stored.ID)
 		if err != nil || len(parts) != 2 || !isButtonPoll(parts[1]) {
 			t.Fatalf("the card has no stored poll: %+v, %v", parts, err)
