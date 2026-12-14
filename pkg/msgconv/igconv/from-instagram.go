@@ -169,14 +169,15 @@ func (mc *MessageConverter) ToMatrix(
 			}
 			cm.Parts = append(cm.Parts, part)
 		} else if xmaPart := mc.wrapXMA(ctx, content.XMA); xmaPart != nil {
+			// A card with buttons is sent as one poll instead of the card text.
+			if pollPart := buttonPollPart(content.XMA); pollPart != nil {
+				xmaPart = pollPart
+			}
 			cm.Parts = append(cm.Parts, xmaPart)
 			if content.XMATextBody != "" {
 				textPart := mc.wrapText(ctx, content.XMATextBody, msg.Mentions)
 				textPart.ID = XMATextBodyPartID
 				cm.Parts = append(cm.Parts, textPart)
-			}
-			if pollPart := buttonPollPart(content.XMA.CTAButtons); pollPart != nil {
-				cm.Parts = append(cm.Parts, pollPart)
 			}
 		} else {
 			unrecognizedPart := mc.wrapUnsupportedContent(content)

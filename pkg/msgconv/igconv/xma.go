@@ -124,7 +124,7 @@ func xmaCTAButtonsHTML(ctas []*slidetypes.CTAButton) string {
 		out += fmt.Sprintf("<p>%s</p>", strings.Join(links, " - "))
 	}
 	if len(buttons) > 0 {
-		out += fmt.Sprintf("<p>%s<br>Vote in the poll below to click a button</p>", strings.Join(buttons, " - "))
+		out += fmt.Sprintf("<p>%s<br>Use the Instagram app to click buttons</p>", strings.Join(buttons, " - "))
 	}
 	return out
 }
@@ -144,8 +144,11 @@ func xmaCTAButtonURL(rawURL string) *url.URL {
 // ButtonPollPartID identifies the Matrix-only poll for an XMA card's buttons.
 const ButtonPollPartID = networkid.PartID("buttonpoll")
 
+// buttonPollPart turns a card with buttons into one poll: the question is the card text and the
+// answers are the titles of the buttons that aren't links. Nil if there is no such button.
 // The answer ID is the title, which is also how the tap finds the button payload.
-func buttonPollPart(ctas []*slidetypes.CTAButton) *bridgev2.ConvertedMessagePart {
+func buttonPollPart(xma *slidetypes.XMAContent) *bridgev2.ConvertedMessagePart {
+	ctas := xma.CTAButtons
 	titleCounts := map[string]int{}
 	for _, cta := range ctas {
 		if cta != nil && xmaCTAButtonURL(cta.ActionURL) == nil {
@@ -153,25 +156,34 @@ func buttonPollPart(ctas []*slidetypes.CTAButton) *bridgev2.ConvertedMessagePart
 		}
 	}
 	var answers []event.PollOption
+	var titles []string
 	for _, cta := range ctas {
 		// A repeated title can't be told apart when tapping, so it isn't offered.
 		if cta != nil && cta.Title != "" && xmaCTAButtonURL(cta.ActionURL) == nil && titleCounts[cta.Title] == 1 {
 			answers = append(answers, event.PollOption{ID: cta.Title, MSC1767Message: event.MSC1767Message{Text: cta.Title}})
+			titles = append(titles, cta.Title)
 		}
 	}
 	if len(answers) == 0 {
 		return nil
 	}
-	const question = "Click a button"
+	var lines []string
+	for _, line := range []string{xma.EyebrowText, xma.TitleText, xma.SubtitleText, xma.CaptionBodyText} {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	question := strings.Join(lines, "\n")
+	body := strings.Join(append([]string{question}, titles...), "\n")
 	return &bridgev2.ConvertedMessagePart{
 		ID:   ButtonPollPartID,
 		Type: event.EventUnstablePollStart,
 		Content: &event.MessageEventContent{
 			MsgType: event.MsgText,
-			Body:    question,
+			Body:    body,
 		},
 		Extra: map[string]any{
-			"org.matrix.msc1767.message": []event.ExtensibleText{{MimeType: "text/plain", Body: question}},
+			"org.matrix.msc1767.message": []event.ExtensibleText{{MimeType: "text/plain", Body: body}},
 			"org.matrix.msc3381.poll.start": event.PollStart{
 				Kind:          "org.matrix.msc3381.poll.disclosed",
 				MaxSelections: 1,
