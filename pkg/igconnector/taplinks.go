@@ -294,17 +294,12 @@ func (h *tapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Int("index", target.Index).
 			Str("kind", string(target.Kind)).
 			Msg("Instagram button tap already sent")
-		writeTapSent(w)
-		return
 	}
 	if errors.Is(err, errTapNotFound) {
 		http.Error(w, "Message or button not found", http.StatusNotFound)
 		return
 	}
 	if err != nil {
-		// resolve failures and send failures both surface as 502 except not-found.
-		// Distinguish resolve vs send? Keep 502 for both after a failed do().
-		// But previously resolve not-found is 404 (above), resolve other is 502, send is 502.
 		http.Error(w, "Could not send button", http.StatusBadGateway)
 		return
 	}
