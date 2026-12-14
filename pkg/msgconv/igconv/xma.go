@@ -248,11 +248,6 @@ func pseudoButtonHTML(href, title string) string {
 	return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(href), label)
 }
 
-// buttonLineHTML renders one tappable button as a bracketed pseudo-button.
-func buttonLineHTML(idx int, button *metaid.PostbackButton, opts CTAOptions) string {
-	return pseudoButtonHTML(opts.ButtonURL(idx, button), button.Title)
-}
-
 // BuildCTAButtonsHTML renders each CTA as a bracketed pseudo-button, one per line,
 // joined by <br>, with no lists and no footer. The block is wrapped in a marked
 // div so it can be replaced later (see ReplaceOrAppendCTAButtonsHTML).
@@ -276,7 +271,7 @@ func BuildCTAButtonsHTML(ctas []*slidetypes.CTAButton, postbacks, quickReplies [
 		}
 	}
 	for i, button := range tap {
-		lines = append(lines, buttonLineHTML(i+1, button, opts))
+		lines = append(lines, pseudoButtonHTML(opts.ButtonURL(i+1, button), button.Title))
 	}
 	var out strings.Builder
 	if len(lines) > 0 {
