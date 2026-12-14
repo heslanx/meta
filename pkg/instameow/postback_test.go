@@ -30,10 +30,79 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 	"go.mau.fi/mautrix-meta/pkg/messagix/useragent"
 )
+
+func TestLogThreadDetailsTextShapes(t *testing.T) {
+	const card = `{"title_text":{"z":"SECRET","a":1},"caption_body_text":null,"subtitle_text":"SECRET",
+		"header_title_text":["SECRET"],"header_subtitle_text":42,"xmaTitle":true,
+		"quoted_title_text":"","quoted_caption_body_text":{},"parent_post_title_text":[],
+		"parent_post_caption_body_text":false,"default_cta_title":1e1000,"accessibility_summary_text":null,
+		"target_url":"SECRET","payload":"SECRET"}`
+	wantShapes := map[string]any{
+		"title_text": "object(keys=a,z)", "caption_body_text": "null", "subtitle_text": "string(len=6)",
+		"header_title_text": "array(len=1)", "header_subtitle_text": "number", "xmaTitle": "bool",
+		"quoted_title_text": "string(len=0)", "quoted_caption_body_text": "object(keys=)",
+		"parent_post_title_text": "array(len=0)", "parent_post_caption_body_text": "bool",
+		"default_cta_title": "number", "accessibility_summary_text": "null",
+	}
+	for _, tc := range []struct {
+		name, raw, status, parseError string
+		shapes                        map[string]any
+	}{
+		{"object shapes", card, "error", "json: cannot unmarshal object into Go struct field XMAContent.title_text of type string", wantShapes},
+		{"array shapes", "[" + card + "]", "error", "json: cannot unmarshal object into Go struct field .0.title_text of type string", wantShapes},
+		{"object ok", `{"title_text":"SECRET"}`, "ok", "", map[string]any{"title_text": "string(len=6)"}},
+		{"array ok", `[{"title_text":"SECRET"}]`, "ok", "", map[string]any{"title_text": "string(len=6)"}},
+		{"null", `null`, "ok", "", map[string]any{}},
+		{"empty array", `[]`, "error", "", map[string]any{}},
+		{"null first element", `[null,{}]`, "error", "", map[string]any{}},
+		{"numeric overflow", `{"preview_image":{"height":123456789012345678901234567890}}`, "error", "json: cannot unmarshal number into Go struct field XMAContent.preview_image.height of type int", map[string]any{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var response slidetypes.ThreadDetailsResponse
+			body := `{"thread":{"items":[{"item_type":"generic_xma","text":null,"title_text":"SECRET","caption_body_text":"","generic_xma":` + tc.raw + `}]}}`
+			if err := json.Unmarshal([]byte(body), &response); err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			logger := zerolog.New(&out).Level(zerolog.DebugLevel)
+			logThreadDetailsSummary(logger.WithContext(context.Background()), "thread-1", &response)
+			var logged struct {
+				Items []map[string]any `json:"generic_xma"`
+			}
+			if err := json.Unmarshal([]byte(out.String()), &logged); err != nil {
+				t.Fatal(err)
+			}
+			if len(logged.Items) != 1 {
+				t.Fatalf("expected one diagnostic item, got %d", len(logged.Items))
+			}
+			item := logged.Items[0]
+			if !reflect.DeepEqual(item["generic_xma_value_shapes"], tc.shapes) {
+				t.Errorf("generic_xma_value_shapes = %v, want %v", item["generic_xma_value_shapes"], tc.shapes)
+			}
+			wantItem := map[string]any{"text": "null", "title_text": "string(len=6)", "caption_body_text": "string(len=0)"}
+			if !reflect.DeepEqual(item["item_text_shape"], wantItem) {
+				t.Errorf("item_text_shape = %v, want %v", item["item_text_shape"], wantItem)
+			}
+			if item["xma_object_parse"] != tc.status {
+				t.Errorf("xma_object_parse = %v, want %s", item["xma_object_parse"], tc.status)
+			}
+			parseError, _ := item["xma_object_parse_error"].(string)
+			if parseError != tc.parseError {
+				t.Errorf("xma_object_parse_error = %q, want %q", parseError, tc.parseError)
+			}
+			for _, secret := range []string{"SECRET", "123456789012345678901234567890", "1e1000"} {
+				if strings.Contains(out.String(), secret) {
+					t.Errorf("diagnostics leak %q: %s", secret, out.String())
+				}
+			}
+		})
+	}
+}
 
 func TestSendItemPostbackJSON(t *testing.T) {
 	body, err := json.Marshal(newSendItemPostback("thread-1", "Yes please", "1:GT-PB:ACT::abcdef", "ctx-1"))

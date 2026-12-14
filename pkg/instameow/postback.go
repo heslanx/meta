@@ -198,7 +198,7 @@ func logThreadDetailsSummary(ctx context.Context, threadID string, parsed *slide
 				Bool("has_postback", cta.HasPostback).
 				Dict("unrecognized_shapes", shapes))
 		}
-		arr.Dict(zerolog.Dict().
+		itemLog := zerolog.Dict().
 			Str("item_id", item.ItemID).
 			Bool("has_message_id", item.HasMessageID).
 			Int("cta_count", item.CTACount).
@@ -207,7 +207,14 @@ func logThreadDetailsSummary(ctx context.Context, threadID string, parsed *slide
 			Int64("timestamp_ms", item.TimestampMS).
 			Str("generic_xma_shape", item.GenericXMAShape).
 			Strs("generic_xma_keys", item.GenericXMAKeys).
-			Array("ctas", ctas))
+			Interface("generic_xma_value_shapes", item.GenericXMAValueShapes).
+			Interface("item_text_shape", item.ItemTextShape).
+			Str("xma_object_parse", item.XMAObjectParse).
+			Array("ctas", ctas)
+		if item.XMAObjectParseError != "" {
+			itemLog.Str("xma_object_parse_error", item.XMAObjectParseError)
+		}
+		arr.Dict(itemLog)
 	}
 	log.Debug().
 		Str("thread_id", threadID).

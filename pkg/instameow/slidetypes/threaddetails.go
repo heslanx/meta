@@ -17,6 +17,7 @@
 package slidetypes
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -147,6 +148,7 @@ type ThreadItem struct {
 	QuickReplies []*QuickReply `json:"quick_replies"`
 
 	Unrecognized map[string]any `json:",unknown"`
+	textShapes   map[string]string
 }
 
 // QuickReply is one entry of the REST `quick_replies` array. The payload key name isn't
@@ -178,6 +180,10 @@ func (item *ThreadItem) UnmarshalJSON(data []byte) error {
 	}
 	if len(item.Unrecognized) == 0 {
 		item.Unrecognized = unrecognizedKeys(data, "item_id", "message_id", "item_type", "timestamp", "cta_buttons", "generic_xma", "quick_replies", "text", "title_text", "subtitle_text", "caption_body_text")
+	}
+	if item.ItemType == "generic_xma" {
+		// Preserve null and absent fields, which typed strings cannot distinguish.
+		item.textShapes = textValueShapes(data, "text", "title_text", "caption_body_text")
 	}
 	return nil
 }
@@ -352,8 +358,12 @@ type ItemDebugSummary struct {
 	// GenericXMAShape is the JSON type of generic_xma ("array(len=N)" for arrays).
 	GenericXMAShape string
 	// GenericXMAKeys are the sorted keys of the generic_xma object (or of its first array element).
-	GenericXMAKeys []string
-	CTAs           []CTADebugSummary
+	GenericXMAKeys        []string
+	GenericXMAValueShapes map[string]string
+	ItemTextShape         map[string]string
+	XMAObjectParse        string
+	XMAObjectParseError   string
+	CTAs                  []CTADebugSummary
 }
 
 // CTADebugSummary is a content-free description of a CTA button: only booleans, the cta_type,
@@ -414,6 +424,62 @@ func genericXMAShape(raw json.RawMessage) (string, []string) {
 	}
 }
 
+func textValueShapes(raw json.RawMessage, keys ...string) map[string]string {
+	shapes := make(map[string]string)
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&value) != nil {
+		return shapes
+	}
+	if list, ok := value.([]any); ok && len(list) > 0 {
+		value = list[0]
+	}
+	if fields, ok := value.(map[string]any); ok {
+		for _, key := range keys {
+			if val, exists := fields[key]; exists {
+				if object, ok := val.(map[string]any); ok {
+					shapes[key] = "object(keys=" + strings.Join(sortedKeys(object), ",") + ")"
+				} else {
+					shapes[key] = valueShape(val)
+				}
+			}
+		}
+	}
+	return shapes
+}
+
+// Match igconv.XMAFromThreadItem without importing igconv (which imports instameow).
+func xmaObjectParse(raw json.RawMessage) (string, string) {
+	var object XMAContent
+	err := json.Unmarshal(raw, &object)
+	if err == nil {
+		return "ok", ""
+	}
+	var list []*XMAContent
+	listErr := json.Unmarshal(raw, &list)
+	if listErr == nil {
+		if len(list) > 0 && list[0] != nil {
+			return "ok", ""
+		}
+		return "error", ""
+	}
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '[' {
+		err = listErr
+	}
+	switch typed := err.(type) {
+	case *json.UnmarshalTypeError:
+		safe := *typed
+		// Numeric overflow errors include the literal value after "number".
+		safe.Value, _, _ = strings.Cut(safe.Value, " ")
+		return "error", safe.Error()
+	case *json.SyntaxError:
+		return "error", fmt.Sprintf("json: invalid JSON at byte %d", typed.Offset)
+	default:
+		return "error", fmt.Sprintf("json: unmarshal failed (%T)", err)
+	}
+}
+
 const maxDebugSummaryItems = 5
 
 func (r *ThreadDetailsResponse) DebugSummary() DebugSummary {
@@ -435,6 +501,17 @@ func (r *ThreadDetailsResponse) DebugSummary() DebugSummary {
 				TimestampMS:   item.TimestampMS(),
 			}
 			info.GenericXMAShape, info.GenericXMAKeys = genericXMAShape(item.GenericXMA)
+			info.GenericXMAValueShapes = textValueShapes(item.GenericXMA,
+				"title_text", "caption_body_text", "subtitle_text", "header_title_text", "header_subtitle_text", "xmaTitle",
+				"quoted_title_text", "quoted_caption_body_text", "parent_post_title_text", "parent_post_caption_body_text",
+				"default_cta_title", "accessibility_summary_text")
+			info.ItemTextShape = item.textShapes
+			if info.ItemTextShape == nil {
+				info.ItemTextShape = map[string]string{
+					"text": valueShape(item.Text), "title_text": valueShape(item.TitleText), "caption_body_text": valueShape(item.CaptionBodyText),
+				}
+			}
+			info.XMAObjectParse, info.XMAObjectParseError = xmaObjectParse(item.GenericXMA)
 			for _, cta := range item.AllCTAButtons() {
 				if cta != nil {
 					info.CTAs = append(info.CTAs, newCTADebugSummary(cta))
