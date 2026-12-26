@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
+	"strings"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 )
@@ -53,11 +55,9 @@ func (c *Client) GetCardButtons(ctx context.Context, threadID, messageID string)
 				MessageID  string `json:"message_id"`
 				GenericXMA []struct {
 					CTAButtons []struct {
-						CTAType       string `json:"cta_type"`
-						Title         string `json:"title"`
-						PlatformToken struct {
-							Postback string `json:"postback"`
-						} `json:"platform_token"`
+						CTAType       string          `json:"cta_type"`
+						Title         string          `json:"title"`
+						PlatformToken json.RawMessage `json:"platform_token"`
 					} `json:"cta_buttons"`
 				} `json:"generic_xma"`
 			} `json:"items"`
@@ -73,13 +73,62 @@ func (c *Client) GetCardButtons(ctx context.Context, threadID, messageID string)
 		}
 		for _, xma := range item.GenericXMA {
 			for _, cta := range xma.CTAButtons {
-				if cta.CTAType == "postback" && cta.Title != "" && cta.PlatformToken.Postback != "" {
-					buttons = append(buttons, PostbackButton{Title: cta.Title, Payload: cta.PlatformToken.Postback})
+				payload := platformTokenPostback(cta.PlatformToken)
+				if cta.CTAType == "postback" && cta.Title != "" && payload != "" {
+					buttons = append(buttons, PostbackButton{Title: cta.Title, Payload: payload})
 				}
 			}
 		}
 	}
 	return buttons, nil
+}
+
+// platformTokenPostback pulls the postback payload out of a button's platform_token.
+// Live direct_v2 responses carry `postback` either as the payload string itself or as an
+// object wrapping it (e.g. {"postback": {"postback_payload": ...}}). Unexpected shapes
+// return "" instead of failing the parse of the whole thread.
+func platformTokenPostback(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var token map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &token); err != nil {
+		return ""
+	}
+	if pb, ok := token["postback"]; ok {
+		var str string
+		if err := json.Unmarshal(pb, &str); err == nil {
+			if str != "" {
+				return str
+			}
+		} else {
+			var obj map[string]any
+			if err := json.Unmarshal(pb, &obj); err == nil {
+				for _, key := range []string{"postback_payload", "payload", "token", "data"} {
+					if v, ok := obj[key].(string); ok && v != "" {
+						return v
+					}
+				}
+				keys := make([]string, 0, len(obj))
+				for key := range obj {
+					keys = append(keys, key)
+				}
+				sort.Strings(keys)
+				for _, key := range keys {
+					if v, ok := obj[key].(string); ok && strings.Contains(v, "GT-PB") {
+						return v
+					}
+				}
+			}
+		}
+	}
+	for _, key := range []string{"postback_payload", "payload"} {
+		var v string
+		if val, ok := token[key]; ok && json.Unmarshal(val, &v) == nil && v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // SendPostback taps a postback button by publishing it over mqttbypass (as in mautrix/meta#338).
